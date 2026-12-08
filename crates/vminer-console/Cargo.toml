@@ -12,3 +12,5 @@ path = "src/main.rs"
 [dependencies]
 vminer-proto = { path = "../vminer-proto" }
 vminer-core = { path = "../vminer-core" }
+ratatui = "0.29"
+crossterm = "0.28"
