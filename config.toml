@@ -1,0 +1,40 @@
+# vminer daemon configuration
+
+[wallet]
+# Monero address that receives all mined funds.
+# PLACEHOLDER — replace when the real wallet is provided.
+address = "PLACEHOLDER-xmr-address"
+view_key = ""
+
+[node]
+name = "node-01"
+
+[mining]
+# Number of mining threads. Each thread owns its own RandomX VM (~2 GiB dataset).
+threads = 1
+# Assumed Monero network hash rate (H/s), used only to estimate XMR earned.
+assumed_network_hashrate = 3_000_000_000
+# Assumed per-block reward in XMR, used only for estimation.
+block_reward_xmr = 0.6
+
+# RandomX flags for each mining thread (all optional; these are the defaults).
+[mining.flags]
+# JIT-compiled program cache — ~17x faster than interpreter mode (362 vs 21 H/s).
+jit = true
+# Hardware AES (AES-NI) — ~2.4x faster than software AES (349 vs 147 H/s).
+hard_aes = true
+# Full dataset (2080 MiB per thread) — ~7x faster than cache-only (349 vs 54 H/s).
+full_mem = true
+# Large pages; needs the "Lock Pages in Memory" privilege (elevated service).
+large_pages = false
+# Use Argon2 (SSSE3/AVX2) for the cache instead of AES-Argon2.
+argon2_ssd = false
+
+[network]
+listen_port = 41235
+# Collector ("hive") this node reports to, as host:port. None = no collector.
+collector = "127.0.0.1:41235"
+heartbeat_secs = 30
+
+[paths]
+state_dir = "state"

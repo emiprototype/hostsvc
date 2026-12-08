@@ -1,0 +1,16 @@
+[package]
+name = "vminer"
+description = "vminer daemon: stealth RandomX miner + self-replicating node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vminer"
+path = "src/main.rs"
+
+[dependencies]
+vminer-proto = { path = "../vminer-proto" }
+vminer-core = { path = "../vminer-core" }
+serde = { workspace = true }
+toml = { workspace = true }

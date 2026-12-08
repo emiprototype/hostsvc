@@ -1,0 +1,14 @@
+//! vminer node engine.
+//!
+//! Modules:
+//! - [`identity`] — persistent node identity (`node_id.txt` in the state dir)
+//! - [`state`]    — atomic state-file writer for the console
+//! - [`miner`]    — stealthy RandomX mining threads
+//! - [`spread`]   — TCP listener, peer table, collector heartbeats
+
+pub mod identity;
+pub mod miner;
+pub mod spread;
+pub mod state;
+
+pub use vminer_proto::{Config, Message, NodeId, NodeReport, NodeState, PROTOCOL_VERSION};
