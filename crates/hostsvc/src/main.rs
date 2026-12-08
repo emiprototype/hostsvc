@@ -55,6 +55,12 @@ fn main() {
         spread::run_seeds(Arc::clone(&net), config.network.seeds.clone());
     }
 
+    // BLE channel (feature `ble`): scan for `_hostsvc` peripherals and track
+    // their state as JSON. Best-effort — failures degrade to the TCP/UDP/HTTP/
+    // seed channels, never to a crash.
+    #[cfg(feature = "ble")]
+    let _ble = engine::ble::start(config.node.name.clone());
+
     let http_info = HttpInfo {
         name: config.node.name.clone(),
         wallet: config.wallet.address.clone(),

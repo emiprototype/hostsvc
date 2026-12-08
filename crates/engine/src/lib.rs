@@ -6,7 +6,10 @@
 //! - [`miner`]    — stealthy RandomX mining threads
 //! - [`spread`]   — TCP listener, endpoint registry, UDP discovery, heartbeats
 //! - [`http`]     — tiny hand-rolled HTTP status server
+//! - [`ble`]      — BLE scan/peer channel (feature `ble`)
 
+#[cfg(feature = "ble")]
+pub mod ble;
 pub mod http;
 pub mod identity;
 pub mod miner;

@@ -1,9 +1,8 @@
-# vminer daemon configuration
+# hostsvc daemon configuration
 
 [wallet]
 # Monero address that receives all mined funds.
-# PLACEHOLDER — replace when the real wallet is provided.
-address = "PLACEHOLDER-xmr-address"
+address = "483kJHHuKUsKx18JaxAudmLeAJEWLLS4P3h7G5GvjC5Ya2HriRwDDZkV27bqWz6mo6DFpzEy2q7gV1WgoUJZTGFjHRDVkdT"
 view_key = ""
 
 [node]

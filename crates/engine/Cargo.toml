@@ -13,8 +13,21 @@ serde_json = { workspace = true }
 
 [features]
 default = []
-ble = ["dep:btleplug"]
+ble = ["dep:btleplug", "dep:tokio", "dep:futures-util", "dep:uuid"]
 
 [dependencies.btleplug]
 version = "0.13"
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt", "time", "macros"]
+optional = true
+
+[dependencies.futures-util]
+version = "0.3"
+optional = true
+
+[dependencies.uuid]
+version = "1"
 optional = true

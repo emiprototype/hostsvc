@@ -145,9 +145,9 @@ fn run_thread(key: &[u8], stats: &Arc<MiningStats>, flag: RandomXFlag) {
         let t0 = Instant::now();
         let mut input = [0u8; 80];
         // Fixed prefix so the header resembles a real RandomX block header.
-        input[..12].copy_from_slice(b"hostsvc/stand");
+        input[..13].copy_from_slice(b"hostsvc/stand");
         for _ in 0..CHUNK {
-            input[12..20].copy_from_slice(&nonce.to_be_bytes());
+            input[13..21].copy_from_slice(&nonce.to_be_bytes());
             let _res = vm.calculate_hash(&input);
             nonce = nonce.wrapping_add(1);
         }

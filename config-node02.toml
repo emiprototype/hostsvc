@@ -1,7 +1,7 @@
-# vminer daemon configuration — second test node (M2 discovery/spread test)
+# hostsvc daemon configuration — second test node (M2 discovery/spread test)
 
 [wallet]
-address = "PLACEHOLDER-xmr-address"
+address = "483kJHHuKUsKx18JaxAudmLeAJEWLLS4P3h7G5GvjC5Ya2HriRwDDZkV27bqWz6mo6DFpzEy2q7gV1WgoUJZTGFjHRDVkdT"
 view_key = ""
 
 [node]
