@@ -215,18 +215,28 @@ impl Default for MiningFlags {
 pub struct NetworkConfig {
     /// TCP port this node listens on for spread + heartbeats.
     pub listen_port: u16,
+    /// UDP port for LAN discovery broadcasts. Set to 0 to disable.
+    pub discovery_port: u16,
+    /// HTTP status port (JSON + tiny HTML dashboard). Set to 0 to disable.
+    pub http_port: u16,
     /// Collector ("hive") address `host:port` this node reports to. `None` = no collector.
     pub collector: Option<String>,
     /// Seconds between heartbeats to the collector.
     pub heartbeat_secs: u64,
+    /// Explicit bootstrap peers `host:port` dialed on startup (useful when
+    /// UDP discovery cannot work, e.g. several nodes on one host).
+    pub seeds: Vec<String>,
 }
 
 impl Default for NetworkConfig {
     fn default() -> Self {
         Self {
             listen_port: 41_235,
+            discovery_port: 41_236,
+            http_port: 41_237,
             collector: None,
             heartbeat_secs: 30,
+            seeds: Vec::new(),
         }
     }
 }
@@ -253,9 +263,12 @@ impl Default for PathConfig {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
     /// Introduces a node and lists peers it already knows.
+    /// `listen_port` carries the dial-back address (the TCP source port of an
+    /// incoming connection is ephemeral and useless for dialing back).
     Hello {
         node_id: NodeId,
         version: u32,
+        listen_port: u16,
         known: Vec<NodeId>,
     },
     /// Periodic status report (also sent immediately after `Hello`).

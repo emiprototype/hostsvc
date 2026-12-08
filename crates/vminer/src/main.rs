@@ -4,18 +4,20 @@
 //! 1. Load `config.toml` (or `--config <path>`).
 //! 2. Load or create the persistent node identity.
 //! 3. Spawn stealth RandomX mining threads.
-//! 4. Start the TCP listener (spread) and the collector heartbeat loop.
-//! 5. Periodically write this node's state file for the console.
+//! 4. Start the TCP listener, UDP discovery, the collector heartbeat and the
+//!    HTTP status server.
+//! 5. Prune stale peers and periodically write this node's state file.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use vminer_core::http::{self, HttpInfo};
 use vminer_core::miner;
-use vminer_core::spread::{self, NodeNet};
+use vminer_core::spread::{self, NodeNet, STALE_PEER_SECS};
 use vminer_core::{identity, state};
-use vminer_proto::{Config, NodeState, PROTOCOL_VERSION};
+use vminer_proto::Config;
 
 /// How often the daemon refreshes its state file.
 const STATE_WRITE_SECS: u64 = 5;
@@ -38,43 +40,47 @@ fn main() {
 
     // The node id doubles as the RandomX cache key — private to this process.
     let stats = miner::spawn(config.mining.threads, &node_id.0, &config.mining.flags);
-    let net = NodeNet::new(node_id, Arc::clone(&stats));
+    let net = NodeNet::new(node_id, config.network.listen_port, Arc::clone(&stats));
 
     spread::run_listener(Arc::clone(&net), config.network.listen_port);
+    spread::run_discovery(
+        Arc::clone(&net),
+        config.network.discovery_port,
+        config.network.listen_port,
+    );
     if let Some(collector) = &config.network.collector {
         spread::run_collector_heartbeat(Arc::clone(&net), collector.clone(), config.network.heartbeat_secs);
     }
+    if !config.network.seeds.is_empty() {
+        spread::run_seeds(Arc::clone(&net), config.network.seeds.clone());
+    }
+
+    let http_info = HttpInfo {
+        name: config.node.name.clone(),
+        wallet: config.wallet.address.clone(),
+        net: Arc::clone(&net),
+        stats: Arc::clone(&stats),
+        assumed_network_hashrate: config.mining.assumed_network_hashrate,
+        block_reward_xmr: config.mining.block_reward_xmr,
+        started_unix,
+    };
+    http::run_http(http_info.clone(), config.network.http_port);
 
     eprintln!(
-        "[vminer] {} started: node {} listening on :{}, mining {} thread(s), wallet {}",
+        "[vminer] {} started: node {} listening on :{}, discovery {}, http {}, mining {} thread(s), wallet {}",
         config.node.name,
         node_id.short(),
         config.network.listen_port,
+        config.network.discovery_port,
+        config.network.http_port,
         config.mining.threads,
         config.wallet.address
     );
 
-    // State-writer loop: keeps the console report fresh forever.
+    // State-writer loop: prunes stale peers and keeps the console report fresh.
     loop {
-        let total_hashes = stats.total_hashes();
-        let node_state = NodeState {
-            node_id,
-            name: config.node.name.clone(),
-            parent: *net.parent.lock().unwrap(),
-            protocol_version: PROTOCOL_VERSION,
-            started_unix,
-            updated_unix: now_unix(),
-            uptime_secs: net.uptime_secs(),
-            total_hashes,
-            hashes_per_sec: stats.hashes_per_sec(),
-            estimated_xmr: miner::estimate_xmr(
-                total_hashes,
-                config.mining.assumed_network_hashrate,
-                config.mining.block_reward_xmr,
-            ),
-            known_peers: net.peers.known(),
-        };
-        if let Err(e) = state::write(&state_dir, &node_state) {
+        net.peers.prune_stale(Duration::from_secs(STALE_PEER_SECS));
+        if let Err(e) = state::write(&state_dir, &http_info.state()) {
             eprintln!("[vminer] state write failed: {e}");
         }
         thread::sleep(Duration::from_secs(STATE_WRITE_SECS));

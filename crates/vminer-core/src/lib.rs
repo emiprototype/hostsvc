@@ -4,8 +4,10 @@
 //! - [`identity`] — persistent node identity (`node_id.txt` in the state dir)
 //! - [`state`]    — atomic state-file writer for the console
 //! - [`miner`]    — stealthy RandomX mining threads
-//! - [`spread`]   — TCP listener, peer table, collector heartbeats
+//! - [`spread`]   — TCP listener, endpoint registry, UDP discovery, heartbeats
+//! - [`http`]     — tiny hand-rolled HTTP status server
 
+pub mod http;
 pub mod identity;
 pub mod miner;
 pub mod spread;

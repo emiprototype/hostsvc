@@ -1,0 +1,32 @@
+# vminer daemon configuration — second test node (M2 discovery/spread test)
+
+[wallet]
+address = "PLACEHOLDER-xmr-address"
+view_key = ""
+
+[node]
+name = "node-02"
+
+[mining]
+threads = 1
+assumed_network_hashrate = 3_000_000_000
+block_reward_xmr = 0.6
+
+[mining.flags]
+jit = true
+hard_aes = true
+full_mem = true
+large_pages = false
+argon2_ssd = false
+
+[network]
+listen_port = 42235
+# Distinct from node-01: two UDP sockets cannot share a port on Windows here.
+discovery_port = 41238
+http_port = 42237
+collector = "127.0.0.1:42235"
+heartbeat_secs = 30
+seeds = ["127.0.0.1:41235"]
+
+[paths]
+state_dir = "state-node02"

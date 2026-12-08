@@ -32,9 +32,16 @@ argon2_ssd = false
 
 [network]
 listen_port = 41235
+# UDP LAN discovery: nodes broadcast "who am I" on this port (0 = disable).
+discovery_port = 41236
+# HTTP status server: GET / (HTML dashboard), GET /state.json (0 = disable).
+http_port = 41237
 # Collector ("hive") this node reports to, as host:port. None = no collector.
 collector = "127.0.0.1:41235"
 heartbeat_secs = 30
+# Bootstrap peers dialed on startup (needed when UDP discovery cannot work,
+# e.g. several nodes on one host share the announce port).
+seeds = ["127.0.0.1:42235"]
 
 [paths]
 state_dir = "state"

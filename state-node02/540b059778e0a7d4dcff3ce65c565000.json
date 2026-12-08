@@ -1,0 +1,15 @@
+{
+  "node_id": "540b059778e0a7d4dcff3ce65c565000",
+  "name": "node-02",
+  "parent": null,
+  "protocol_version": 1,
+  "started_unix": 1796766882,
+  "updated_unix": 1796766902,
+  "uptime_secs": 20,
+  "total_hashes": 0,
+  "hashes_per_sec": 0,
+  "estimated_xmr": 0.0,
+  "known_peers": [
+    "7a4ae46dd10149e76a2a06483102833b"
+  ]
+}
