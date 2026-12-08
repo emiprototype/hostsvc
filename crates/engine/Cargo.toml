@@ -1,0 +1,20 @@
+[package]
+name = "engine"
+description = "Node engine: identity, stealth mining, spread, heartbeat, BLE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wire = { path = "../wire" }
+randomx-rs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+default = []
+ble = ["dep:btleplug"]
+
+[dependencies.btleplug]
+version = "0.13"
+optional = true

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::Path;
-use vminer_proto::NodeId;
+use wire::NodeId;
 
 /// Load the node id from `<state_dir>/node_id.txt`, creating and persisting
 /// a fresh one on first start.

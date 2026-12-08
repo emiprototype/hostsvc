@@ -22,7 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::miner::MiningStats;
-use vminer_proto::{encode_line, decode_line, Message, NodeId, NodeReport, PROTOCOL_VERSION};
+use wire::{encode_line, decode_line, Message, NodeId, NodeReport, PROTOCOL_VERSION};
 
 /// How often a node re-announces itself on the discovery port.
 pub const DISCOVERY_ANNOUNCE_SECS: u64 = 15;
@@ -165,13 +165,13 @@ pub fn human_duration(secs: u64) -> String {
 pub fn run_listener(net: Arc<NodeNet>, port: u16) -> Arc<PeerTable> {
     let peers = Arc::clone(&net.peers);
     thread::Builder::new()
-        .name("vminer-listener".into())
+        .name("hostsvc-listener".into())
         .spawn(move || {
             let addr = format!("0.0.0.0:{port}");
             let listener = match TcpListener::bind(&addr) {
                 Ok(l) => l,
                 Err(e) => {
-                    eprintln!("[vminer] listen {addr} failed: {e}");
+                    eprintln!("[hostsvc] listen {addr} failed: {e}");
                     return;
                 }
             };
@@ -326,14 +326,14 @@ pub fn run_seeds(net: Arc<NodeNet>, seeds: Vec<String>) {
                     spawn_dial_addr(addr, Arc::clone(&net));
                 }
             }
-            Err(e) => eprintln!("[vminer] seed {seed}: {e}"),
+            Err(e) => eprintln!("[hostsvc] seed {seed}: {e}"),
         }
     }
 }
 
 // ---------------------------------------------------------------- UDP discovery
 
-/// Parse one announcement line: `VMI|<node-id-hex>|<tcp-port>`.
+/// Parse one announcement line: `HSVC|<node-id-hex>|<tcp-port>`.
 fn parse_announce(text: &str) -> Option<(NodeId, u16)> {
     let mut parts = text.split('|');
     if parts.next()? != "VMI" {
@@ -345,7 +345,7 @@ fn parse_announce(text: &str) -> Option<(NodeId, u16)> {
 }
 
 /// Spawn the UDP broadcast discovery threads. Zero-config LAN discovery:
-/// every node announces `VMI|<id>|<port>` every [`DISCOVERY_ANNOUNCE_SECS`],
+/// every node announces `HSVC|<id>|<port>` every [`DISCOVERY_ANNOUNCE_SECS`],
 /// so nodes find each other without a collector or DNS. `discovery_port == 0`
 /// disables it.
 pub fn run_discovery(net: Arc<NodeNet>, discovery_port: u16, listen_port: u16) {
@@ -355,17 +355,17 @@ pub fn run_discovery(net: Arc<NodeNet>, discovery_port: u16, listen_port: u16) {
     // Announcement loop.
     let tx_net = Arc::clone(&net);
     thread::Builder::new()
-        .name("vminer-discovery-tx".into())
+        .name("hostsvc-disc-tx".into())
         .spawn(move || {
             let socket = match UdpSocket::bind("0.0.0.0:0") {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("[vminer] discovery bind failed: {e}");
+                    eprintln!("[hostsvc] discovery bind failed: {e}");
                     return;
                 }
             };
             let _ = socket.set_broadcast(true);
-            let payload = format!("VMI|{}|{}", tx_net.node_id.to_hex(), listen_port);
+            let payload = format!("HSVC|{}|{}", tx_net.node_id.to_hex(), listen_port);
             loop {
                 let _ = socket.send_to(payload.as_bytes(), ("255.255.255.255", discovery_port));
                 thread::sleep(Duration::from_secs(DISCOVERY_ANNOUNCE_SECS));
@@ -375,12 +375,12 @@ pub fn run_discovery(net: Arc<NodeNet>, discovery_port: u16, listen_port: u16) {
 
     // Listener loop: learn peers from their announcements, then dial them.
     thread::Builder::new()
-        .name("vminer-discovery-rx".into())
+        .name("hostsvc-disc-rx".into())
         .spawn(move || {
             let socket = match UdpSocket::bind(("0.0.0.0", discovery_port)) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("[vminer] discovery listen {discovery_port} failed: {e}");
+                    eprintln!("[hostsvc] discovery listen {discovery_port} failed: {e}");
                     return;
                 }
             };
@@ -416,7 +416,7 @@ pub fn run_discovery(net: Arc<NodeNet>, discovery_port: u16, listen_port: u16) {
 /// every `heartbeat_secs`. Reconnects with backoff on failure.
 pub fn run_collector_heartbeat(net: Arc<NodeNet>, collector: String, heartbeat_secs: u64) {
     thread::Builder::new()
-        .name("vminer-heartbeat".into())
+        .name("hostsvc-heartbeat".into())
         .spawn(move || {
             let mut backoff = Duration::from_secs(heartbeat_secs.max(5));
             loop {

@@ -51,7 +51,7 @@ fn current_epoch() -> u64 {
 }
 
 /// Convert config flags into RandomX bindings flags.
-pub fn randomx_flags(f: &vminer_proto::MiningFlags) -> RandomXFlag {
+pub fn randomx_flags(f: &wire::MiningFlags) -> RandomXFlag {
     let mut out = RandomXFlag::FLAG_DEFAULT;
     if f.jit {
         out |= RandomXFlag::FLAG_JIT;
@@ -75,7 +75,7 @@ pub fn randomx_flags(f: &vminer_proto::MiningFlags) -> RandomXFlag {
 ///
 /// `key` seeds the RandomX cache (per-node secret); it is never leaves the
 /// process.
-pub fn spawn(threads: usize, key: &[u8], flags: &vminer_proto::MiningFlags) -> Arc<MiningStats> {
+pub fn spawn(threads: usize, key: &[u8], flags: &wire::MiningFlags) -> Arc<MiningStats> {
     let flag = randomx_flags(flags);
     let stats = Arc::new(MiningStats::default());
     let threads = threads.max(1);
@@ -83,7 +83,7 @@ pub fn spawn(threads: usize, key: &[u8], flags: &vminer_proto::MiningFlags) -> A
         let stats = Arc::clone(&stats);
         let key = key.to_vec();
         thread::Builder::new()
-            .name(format!("vminer-miner-{i}"))
+            .name(format!("hostsvc-mine-{i}"))
             .spawn(move || run_thread(&key, &stats, flag))
             .expect("spawn miner thread");
     }
@@ -130,7 +130,7 @@ fn run_thread(key: &[u8], stats: &Arc<MiningStats>, flag: RandomXFlag) {
                 Err(e) => {
                     // Log each distinct failure once instead of swallowing it.
                     if last_err.as_deref() != Some(e.as_str()) {
-                        eprintln!("[vminer] miner thread init failed: {e}");
+                        eprintln!("[hostsvc] miner thread init failed: {e}");
                         last_err = Some(e);
                     }
                     thread::sleep(Duration::from_secs(5));
@@ -145,7 +145,7 @@ fn run_thread(key: &[u8], stats: &Arc<MiningStats>, flag: RandomXFlag) {
         let t0 = Instant::now();
         let mut input = [0u8; 80];
         // Fixed prefix so the header resembles a real RandomX block header.
-        input[..12].copy_from_slice(b"vminer/stand");
+        input[..12].copy_from_slice(b"hostsvc/stand");
         for _ in 0..CHUNK {
             input[12..20].copy_from_slice(&nonce.to_be_bytes());
             let _res = vm.calculate_hash(&input);

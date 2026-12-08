@@ -1,4 +1,4 @@
-//! vminer node engine.
+//! engine — hostsvc node engine.
 //!
 //! Modules:
 //! - [`identity`] — persistent node identity (`node_id.txt` in the state dir)
@@ -13,4 +13,4 @@ pub mod miner;
 pub mod spread;
 pub mod state;
 
-pub use vminer_proto::{Config, Message, NodeId, NodeReport, NodeState, PROTOCOL_VERSION};
+pub use wire::{Config, Message, NodeId, NodeReport, NodeState, PROTOCOL_VERSION};

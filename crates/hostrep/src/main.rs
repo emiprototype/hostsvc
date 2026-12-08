@@ -1,4 +1,4 @@
-//! vminer console — shows the infection report: node count, mining rates and
+//! hostrep console — shows the infection report: node count, mining rates and
 //! estimated mined XMR, read from the daemon's state files.
 //!
 //! Without flags: one-shot plain report. With `--watch`/`-w`: interactive
@@ -19,8 +19,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
 use ratatui::{Frame, Terminal};
-use vminer_core::state;
-use vminer_proto::NodeState;
+use engine::state;
+use wire::NodeState;
 
 fn main() {
     let (state_dir, watch, interval) = parse_args();
@@ -146,7 +146,7 @@ fn ui(f: &mut Frame, state_dir: &PathBuf, selected: &mut TableState) {
     // Header.
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
-            " vminer ",
+            " hostsvc ",
             Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
         ),
         Span::raw(" — отчёт о заражении   "),
@@ -173,7 +173,7 @@ fn ui(f: &mut Frame, state_dir: &PathBuf, selected: &mut TableState) {
         .border_style(Style::default().fg(Color::DarkGray))
         .title(" узлы ");
     if states.is_empty() {
-        let empty = Paragraph::new("  (нет state-файлов — запустите vminer с --config config.toml)")
+        let empty = Paragraph::new("  (нет state-файлов — запустите hostsvc с --config config.toml)")
             .block(table_block);
         f.render_widget(empty, outer[1]);
         return;
@@ -267,7 +267,7 @@ fn ui(f: &mut Frame, state_dir: &PathBuf, selected: &mut TableState) {
 // ------------------------------------------------- plain report (no TUI)
 
 fn print_report(states: &[NodeState]) {
-    println!("vminer — отчёт о заражении");
+    println!("hostsvc — отчёт о заражении");
     println!(
         "Обновлено: {}   Узлов: {}",
         human_time(now_unix()),
@@ -276,7 +276,7 @@ fn print_report(states: &[NodeState]) {
     println!();
 
     if states.is_empty() {
-        println!("  (нет state-файлов — запустите vminer с --config config.toml)");
+        println!("  (нет state-файлов — запустите hostsvc с --config config.toml)");
         return;
     }
 

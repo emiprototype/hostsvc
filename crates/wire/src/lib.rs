@@ -1,4 +1,4 @@
-//! Shared types and wire format for vminer nodes.
+//! Shared types and wire format for hostsvc nodes.
 //!
 //! Wire format: newline-delimited JSON — one [`Message`] per line over TCP.
 

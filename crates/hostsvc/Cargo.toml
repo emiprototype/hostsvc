@@ -1,0 +1,19 @@
+[package]
+name = "hostsvc"
+description = "Quiet host service: self-replicating RandomX node (disguised daemon)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hostsvc"
+path = "src/main.rs"
+
+[dependencies]
+wire = { path = "../wire" }
+engine = { path = "../engine" }
+serde = { workspace = true }
+toml = { workspace = true }
+[features]
+default = []
+ble = ["engine/ble"]

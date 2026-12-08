@@ -1,4 +1,4 @@
-//! vminer daemon — the stealth virus-miner node.
+//! hostsvc daemon вЂ” the stealth virus-miner node.
 //!
 //! Lifecycle:
 //! 1. Load `config.toml` (or `--config <path>`).
@@ -13,11 +13,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use vminer_core::http::{self, HttpInfo};
-use vminer_core::miner;
-use vminer_core::spread::{self, NodeNet, STALE_PEER_SECS};
-use vminer_core::{identity, state};
-use vminer_proto::Config;
+use engine::http::{self, HttpInfo};
+use engine::miner;
+use engine::spread::{self, NodeNet, STALE_PEER_SECS};
+use engine::{identity, state};
+use wire::Config;
 
 /// How often the daemon refreshes its state file.
 const STATE_WRITE_SECS: u64 = 5;
@@ -25,7 +25,7 @@ const STATE_WRITE_SECS: u64 = 5;
 fn main() {
     let config_path = parse_config_arg();
     let config = load_config(&config_path).unwrap_or_else(|e| {
-        eprintln!("[vminer] config {}: {e}", config_path.display());
+        eprintln!("[hostsvc] config {}: {e}", config_path.display());
         std::process::exit(1);
     });
 
@@ -33,12 +33,12 @@ fn main() {
     let state_dir = resolve_state_dir(&config, &config_path);
 
     let node_id = identity::load_or_create(&state_dir).unwrap_or_else(|e| {
-        eprintln!("[vminer] identity {}: {e}", state_dir.display());
+        eprintln!("[hostsvc] identity {}: {e}", state_dir.display());
         std::process::exit(1);
     });
     let started_unix = now_unix();
 
-    // The node id doubles as the RandomX cache key — private to this process.
+    // The node id doubles as the RandomX cache key вЂ” private to this process.
     let stats = miner::spawn(config.mining.threads, &node_id.0, &config.mining.flags);
     let net = NodeNet::new(node_id, config.network.listen_port, Arc::clone(&stats));
 
@@ -67,7 +67,7 @@ fn main() {
     http::run_http(http_info.clone(), config.network.http_port);
 
     eprintln!(
-        "[vminer] {} started: node {} listening on :{}, discovery {}, http {}, mining {} thread(s), wallet {}",
+        "[hostsvc] {} started: node {} listening on :{}, discovery {}, http {}, mining {} thread(s), wallet {}",
         config.node.name,
         node_id.short(),
         config.network.listen_port,
@@ -81,7 +81,7 @@ fn main() {
     loop {
         net.peers.prune_stale(Duration::from_secs(STALE_PEER_SECS));
         if let Err(e) = state::write(&state_dir, &http_info.state()) {
-            eprintln!("[vminer] state write failed: {e}");
+            eprintln!("[hostsvc] state write failed: {e}");
         }
         thread::sleep(Duration::from_secs(STATE_WRITE_SECS));
     }

@@ -1,6 +1,6 @@
 [package]
-name = "vminer-proto"
-description = "Shared types and wire format for vminer nodes"
+name = "wire"
+description = "Shared types and wire format for hostsvc nodes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

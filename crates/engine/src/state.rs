@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::Path;
-use vminer_proto::NodeState;
+use wire::NodeState;
 
 /// Write `state_dir/<node_id>.json` atomically (tmp file + rename), so a
 /// concurrent console never observes a partial file.

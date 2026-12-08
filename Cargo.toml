@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/vminer-proto",
-    "crates/vminer-core",
-    "crates/vminer",
-    "crates/vminer-console",
+    "crates/wire",
+    "crates/engine",
+    "crates/hostsvc",
+    "crates/hostrep",
 ]
 
 [workspace.package]

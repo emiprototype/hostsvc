@@ -12,7 +12,7 @@ use std::thread;
 
 use crate::miner::MiningStats;
 use crate::spread::NodeNet;
-use vminer_proto::NodeState;
+use wire::NodeState;
 
 /// Everything the dashboard needs to render a node report.
 #[derive(Clone)]
@@ -33,7 +33,7 @@ impl HttpInfo {
             node_id: self.net.node_id,
             name: self.name.clone(),
             parent: *self.net.parent.lock().unwrap(),
-            protocol_version: vminer_proto::PROTOCOL_VERSION,
+            protocol_version: wire::PROTOCOL_VERSION,
             started_unix: self.started_unix,
             updated_unix: crate::spread::now_unix(),
             uptime_secs: self.net.uptime_secs(),
@@ -56,13 +56,13 @@ pub fn run_http(info: HttpInfo, port: u16) {
     }
     let info = Arc::new(info);
     thread::Builder::new()
-        .name("vminer-http".into())
+        .name("hostsvc-http".into())
         .spawn(move || {
             let addr = format!("0.0.0.0:{port}");
             let listener = match TcpListener::bind(&addr) {
                 Ok(l) => l,
                 Err(e) => {
-                    eprintln!("[vminer] http {addr} failed: {e}");
+                    eprintln!("[hostsvc] http {addr} failed: {e}");
                     return;
                 }
             };
@@ -161,11 +161,11 @@ fn render_dashboard(info: &HttpInfo) -> String {
     format!(
         "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"refresh\" content=\"5\">\
-         <title>vminer — {name}</title>\
+         <title>hostsvc — {name}</title>\
          <style>body{{font-family:monospace;background:#111;color:#ddd;margin:2rem}}\
          h1{{color:#7fdc7f}}td,th{{padding:2px 12px 2px 0;text-align:left}}\
          code{{color:#9ad}}</style></head><body>\
-         <h1>vminer node</h1>\
+         <h1>hostsvc node</h1>\
          <table>\
          <tr><th>name</th><td>{name}</td></tr>\
          <tr><th>node id</th><td><code>{id}</code></td></tr>\
