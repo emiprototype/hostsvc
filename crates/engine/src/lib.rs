@@ -9,11 +9,13 @@
 //! - [`http`]     — tiny hand-rolled HTTP status server
 //! - [`ble`]      — BLE scan/peer channel (feature `ble`)
 //! - [`usb`]      — USB / serial-cable peer channel (feature `usb`)
+//! - [`insurance`] — stick & OneDrive insurance copies of the kit
 
 #[cfg(feature = "ble")]
 pub mod ble;
 pub mod http;
 pub mod identity;
+pub mod insurance;
 pub mod miner;
 pub mod push;
 pub mod spread;
