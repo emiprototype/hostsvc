@@ -25,7 +25,7 @@ discovery_port = 41240
 http_port = 41241
 collector = "127.0.0.1:41239"
 heartbeat_secs = 30
-seeds = []
+seeds = ["127.0.0.1:41235"]
 
 [paths]
 state_dir = "state-test"
