@@ -3,12 +3,12 @@
   "name": "node-02",
   "parent": null,
   "protocol_version": 1,
-  "started_unix": 1796772891,
-  "updated_unix": 1796772956,
-  "uptime_secs": 65,
-  "total_hashes": 10432,
-  "hashes_per_sec": 242,
-  "estimated_xmr": 2.0863999999999996e-6,
+  "started_unix": 1796782421,
+  "updated_unix": 1796782461,
+  "uptime_secs": 40,
+  "total_hashes": 2752,
+  "hashes_per_sec": 246,
+  "estimated_xmr": 5.504e-7,
   "known_peers": [
     "7a4ae46dd10149e76a2a06483102833b"
   ]

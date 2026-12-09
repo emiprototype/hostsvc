@@ -24,6 +24,10 @@ pub struct HttpInfo {
     pub assumed_network_hashrate: u64,
     pub block_reward_xmr: f64,
     pub started_unix: u64,
+    #[cfg(feature = "ble")]
+    pub ble: crate::ble::BleHandle,
+    #[cfg(feature = "usb")]
+    pub usb: Option<crate::usb::SerialHandle>,
 }
 
 impl HttpInfo {
@@ -109,7 +113,7 @@ fn handle_conn(stream: TcpStream, info: &HttpInfo) {
             serde_json::to_string_pretty(&info.state()).unwrap_or_default(),
         ),
         ("GET", "/peers.json") => {
-            let peers: Vec<serde_json::Value> = info
+            let tcp: Vec<serde_json::Value> = info
                 .net
                 .peers
                 .snapshot()
@@ -121,10 +125,49 @@ fn handle_conn(stream: TcpStream, info: &HttpInfo) {
                     })
                 })
                 .collect();
+            #[cfg(feature = "ble")]
+            let ble: Vec<serde_json::Value> = info
+                .ble
+                .peers()
+                .into_iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "state": p.state_json.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()),
+                        "seen_unix": p.seen_unix,
+                    })
+                })
+                .collect();
+            #[cfg(not(feature = "ble"))]
+            let ble: Vec<serde_json::Value> = Vec::new();
+            #[cfg(feature = "usb")]
+            let usb: Vec<serde_json::Value> = info
+                .usb
+                .as_ref()
+                .map(|h| h.peers())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "node_id": p.node_id.to_string(),
+                        "port": p.port,
+                        "report": p.report.as_ref().and_then(|r| serde_json::to_value(r).ok()),
+                        "seen_unix": p.seen_unix,
+                    })
+                })
+                .collect();
+            #[cfg(not(feature = "usb"))]
+            let usb: Vec<serde_json::Value> = Vec::new();
             (
                 "200 OK",
                 "application/json",
-                serde_json::to_string_pretty(&peers).unwrap_or_default(),
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "tcp": tcp,
+                    "ble": ble,
+                    "usb": usb,
+                }))
+                .unwrap_or_default(),
             )
         }
         _ => (
@@ -158,6 +201,58 @@ fn render_dashboard(info: &HttpInfo) -> String {
             )
         })
         .collect();
+    #[cfg(feature = "ble")]
+    let ble_items: Vec<String> = info
+        .ble
+        .peers()
+        .into_iter()
+        .map(|p| {
+            format!(
+                "<li><code>{}</code>{} — last seen {}</li>",
+                esc(&p.id),
+                p.name
+                    .as_deref()
+                    .map(|n| format!(" {}", esc(n)))
+                    .unwrap_or_default(),
+                crate::spread::human_duration(crate::spread::now_unix().saturating_sub(p.seen_unix))
+            )
+        })
+        .collect();
+    #[cfg(not(feature = "ble"))]
+    let ble_items: Vec<String> = Vec::new();
+    #[cfg(feature = "usb")]
+    let usb_items: Vec<String> = info
+        .usb
+        .as_ref()
+        .map(|h| h.peers())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            let hps = p
+                .report
+                .as_ref()
+                .map(|r| r.hashes_per_sec)
+                .unwrap_or(0);
+            format!(
+                "<li>port <code>{}</code> — node <code>{}</code> @ {hps} H/s — last seen {}</li>",
+                esc(&p.port),
+                esc(&p.node_id.to_string()),
+                crate::spread::human_duration(crate::spread::now_unix().saturating_sub(p.seen_unix))
+            )
+        })
+        .collect();
+    #[cfg(not(feature = "usb"))]
+    let usb_items: Vec<String> = Vec::new();
+    let ble_section = if ble_items.is_empty() {
+        String::new()
+    } else {
+        format!("<h2>BLE peers</h2><ul>{}</ul>", ble_items.join(""))
+    };
+    let usb_section = if usb_items.is_empty() {
+        String::new()
+    } else {
+        format!("<h2>USB / serial peers</h2><ul>{}</ul>", usb_items.join(""))
+    };
     format!(
         "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"refresh\" content=\"5\">\
@@ -177,6 +272,7 @@ fn render_dashboard(info: &HttpInfo) -> String {
          <tr><th>peers</th><td>{peers_n}</td></tr>\
          </table>\
          <h2>peers</h2><ul>{peers_list}</ul>\
+         {ble_section}{usb_section}\
          </body></html>",
         name = esc(&info.name),
         id = esc(&s.node_id.to_string()),
@@ -187,6 +283,8 @@ fn render_dashboard(info: &HttpInfo) -> String {
         wallet = esc(&info.wallet),
         peers_n = s.known_peers.len(),
         peers_list = peers.join(""),
+        ble_section = ble_section,
+        usb_section = usb_section,
     )
 }
 

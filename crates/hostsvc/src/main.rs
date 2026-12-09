@@ -59,7 +59,13 @@ fn main() {
     // their state as JSON. Best-effort — failures degrade to the TCP/UDP/HTTP/
     // seed channels, never to a crash.
     #[cfg(feature = "ble")]
-    let _ble = engine::ble::start(config.node.name.clone());
+    let ble = engine::ble::start(config.node.name.clone());
+
+    // USB / serial-cable channel (feature `usb`): every visible serial port is
+    // opened and greeted. `None` when the manager thread could not start; an
+    // empty cable list is fine (the manager rescans for hot-plugs).
+    #[cfg(feature = "usb")]
+    let usb = engine::usb::start(Arc::clone(&net), config.node.name.clone());
 
     let http_info = HttpInfo {
         name: config.node.name.clone(),
@@ -69,6 +75,10 @@ fn main() {
         assumed_network_hashrate: config.mining.assumed_network_hashrate,
         block_reward_xmr: config.mining.block_reward_xmr,
         started_unix,
+        #[cfg(feature = "ble")]
+        ble,
+        #[cfg(feature = "usb")]
+        usb,
     };
     http::run_http(http_info.clone(), config.network.http_port);
 

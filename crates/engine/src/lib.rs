@@ -7,6 +7,7 @@
 //! - [`spread`]   — TCP listener, endpoint registry, UDP discovery, heartbeats
 //! - [`http`]     — tiny hand-rolled HTTP status server
 //! - [`ble`]      — BLE scan/peer channel (feature `ble`)
+//! - [`usb`]      — USB / serial-cable peer channel (feature `usb`)
 
 #[cfg(feature = "ble")]
 pub mod ble;
@@ -15,5 +16,7 @@ pub mod identity;
 pub mod miner;
 pub mod spread;
 pub mod state;
+#[cfg(feature = "usb")]
+pub mod usb;
 
 pub use wire::{Config, Message, NodeId, NodeReport, NodeState, PROTOCOL_VERSION};

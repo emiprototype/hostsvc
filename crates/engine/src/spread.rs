@@ -45,8 +45,13 @@ pub struct PeerTable {
 }
 
 impl PeerTable {
-    fn touch(&self, id: NodeId) {
+    pub(crate) fn touch(&self, id: NodeId) {
         self.touch_addr(id, None);
+    }
+
+    /// Drop a peer from the table (e.g. when a cable worker exits).
+    pub(crate) fn remove(&self, id: &NodeId) {
+        self.inner.lock().unwrap().remove(id);
     }
 
     /// Record a peer; `addr` updates the stored endpoint when known.
@@ -120,7 +125,7 @@ impl NodeNet {
         })
     }
 
-    fn report(&self) -> NodeReport {
+    pub(crate) fn report(&self) -> NodeReport {
         let parent = self.parent.lock().unwrap();
         NodeReport {
             node_id: self.node_id,
@@ -240,7 +245,7 @@ fn handle_conn(stream: TcpStream, net: &Arc<NodeNet>) {
 }
 
 /// Dial one peer, greet it, send a heartbeat. Runs on its own thread.
-fn spawn_dial(peer: NodeId, net: Arc<NodeNet>) {
+pub(crate) fn spawn_dial(peer: NodeId, net: Arc<NodeNet>) {
     // Endpoint registry resolution: only dial peers whose address we know
     // (learned from incoming connections or UDP discovery).
     let addr = match net.peers.addr(&peer) {
@@ -336,7 +341,7 @@ pub fn run_seeds(net: Arc<NodeNet>, seeds: Vec<String>) {
 /// Parse one announcement line: `HSVC|<node-id-hex>|<tcp-port>`.
 fn parse_announce(text: &str) -> Option<(NodeId, u16)> {
     let mut parts = text.split('|');
-    if parts.next()? != "VMI" {
+    if parts.next()? != "HSVC" {
         return None;
     }
     let id = NodeId::from_str(parts.next()?).ok()?;
