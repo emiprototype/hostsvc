@@ -5,7 +5,7 @@
 //! ratatui TUI that refreshes every `--interval` seconds (default 2) and quits
 //! on `q`/`Esc`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
@@ -23,28 +23,43 @@ use engine::state;
 use wire::NodeState;
 
 fn main() {
-    let (state_dir, watch, interval) = parse_args();
+    let (state_dirs, watch, interval) = parse_args();
 
-    let states = state::read_all(&state_dir);
+    let states = read_states(&state_dirs);
     if !watch {
         print_report(&states);
         return;
     }
-    run_tui(state_dir, interval);
+    run_tui(state_dirs, interval);
 }
 
-fn parse_args() -> (PathBuf, bool, u64) {
-    let mut state_dir: Option<PathBuf> = None;
+/// Reads and merges the state files of all given directories, de-duplicating
+/// by node id so one node listed twice is only shown once.
+fn read_states(state_dirs: &[PathBuf]) -> Vec<NodeState> {
+    let mut out: Vec<NodeState> = Vec::new();
+    for dir in state_dirs {
+        for s in state::read_all(dir) {
+            if !out.iter().any(|o| o.node_id.to_hex() == s.node_id.to_hex()) {
+                out.push(s);
+            }
+        }
+    }
+    out.sort_by_key(|a| a.node_id);
+    out
+}
+
+fn parse_args() -> (Vec<PathBuf>, bool, u64) {
+    let mut state_dirs: Vec<PathBuf> = Vec::new();
     let mut watch = false;
     let mut interval = 2u64;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--state-dir" {
             if let Some(p) = args.next() {
-                state_dir = Some(PathBuf::from(p));
+                state_dirs.push(PathBuf::from(p));
             }
         } else if let Some(p) = arg.strip_prefix("--state-dir=") {
-            state_dir = Some(PathBuf::from(p));
+            state_dirs.push(PathBuf::from(p));
         } else if arg == "--watch" || arg == "-w" {
             watch = true;
         } else if let Some(p) = arg.strip_prefix("--interval=") {
@@ -53,23 +68,24 @@ fn parse_args() -> (PathBuf, bool, u64) {
             }
         }
     }
-    let state_dir = state_dir.unwrap_or_else(|| {
+    if state_dirs.is_empty() {
         // Next to the executable first, then cwd.
         if let Ok(exe) = std::env::current_exe() {
             if let Some(c) = exe.parent().map(|p| p.join("state")) {
                 if c.is_dir() {
-                    return c;
+                    state_dirs.push(c);
+                    return (state_dirs, watch, interval);
                 }
             }
         }
-        PathBuf::from("state")
-    });
-    (state_dir, watch, interval)
+        state_dirs.push(PathBuf::from("state"));
+    }
+    (state_dirs, watch, interval)
 }
 
 // ------------------------------------------------------------------ TUI
 
-fn run_tui(state_dir: PathBuf, interval: u64) {
+fn run_tui(state_dirs: Vec<PathBuf>, interval: u64) {
     enable_raw_mode().expect("raw mode");
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen).expect("alt screen");
@@ -78,7 +94,7 @@ fn run_tui(state_dir: PathBuf, interval: u64) {
     let mut selected = TableState::default();
 
     let result: Result<(), String> = loop {
-        terminal.draw(|f| ui(f, &state_dir, &mut selected)).expect("draw");
+        terminal.draw(|f| ui(f, &state_dirs, &mut selected)).expect("draw");
 
         // Poll events until the refresh interval elapsed or the user quits.
         let tick = Duration::from_secs(interval);
@@ -132,8 +148,8 @@ fn move_selection(state: &mut TableState, delta: i64) {
     state.select(Some(next as usize));
 }
 
-fn ui(f: &mut Frame, state_dir: &Path, selected: &mut TableState) {
-    let states = state::read_all(state_dir);
+fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
+    let states = read_states(state_dirs);
     let area = f.area();
 
     let outer = Layout::vertical([

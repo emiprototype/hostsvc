@@ -1,0 +1,10 @@
+[hostsvc] usb: cable watcher started as node-01
+[hostsvc] node-01 started: node 7a4ae46d listening on :41235, discovery 41236, http 41237, mining 1 thread(s), wallet 483kJHHuKUsKx18JaxAudmLeAJEWLLS4P3h7G5GvjC5Ya2HriRwDDZkV27bqWz6mo6DFpzEy2q7gV1WgoUJZTGFjHRDVkdT
+[hostsvc] http 0.0.0.0:41237 failed: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)
+[hostsvc] discovery listen 41236 failed: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)
+[hostsvc] push: primary address 192.168.178.68, scanning…
+[hostsvc] listen 0.0.0.0:41235 failed: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)
+[hostsvc] usb: opening COM4 (unknown type)
+[hostsvc] usb: opening COM3 (unknown type)
+[hostsvc] usb: open COM4: Access is denied.
+[hostsvc] ble: scanning as node-01
