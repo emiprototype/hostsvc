@@ -307,6 +307,7 @@ dependencies = [
  "serde_json",
  "serialport",
  "tokio",
+ "toml",
  "uuid",
  "wire",
 ]

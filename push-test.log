@@ -1,0 +1,10 @@
+[hostsvc] node-01 started: node 7a4ae46d listening on :41235, discovery 41236, http 41237, mining 1 thread(s), wallet 483kJHHuKUsKx18JaxAudmLeAJEWLLS4P3h7G5GvjC5Ya2HriRwDDZkV27bqWz6mo6DFpzEy2q7gV1WgoUJZTGFjHRDVkdT
+[hostsvc] push: primary address 192.168.178.68, scanning…
+[hostsvc] push: 192.168.178.1 failed: The network path was not found.
+[hostsvc] push: 192.168.178.2 failed: The network path was not found.
+[hostsvc] push: 192.168.178.3 failed: The network path was not found.
+[hostsvc] push: 192.168.178.4 failed: The network path was not found.
+[hostsvc] push: 192.168.178.5 failed: The network path was not found.
+[hostsvc] push: 192.168.178.6 failed: The network path was not found.
+[hostsvc] push: 192.168.178.7 failed: The network path was not found.
+[hostsvc] push: 192.168.178.8 failed: The network path was not found.
