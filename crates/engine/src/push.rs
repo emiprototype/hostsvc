@@ -77,6 +77,10 @@ fn push_cycle(
     if candidates.is_empty() {
         return Ok(0);
     }
+    eprintln!(
+        "[hostsvc] push: cycle — {} candidate host(s) in resolved subnets",
+        candidates.len()
+    );
 
     // Split: hosts probed within PROBE_TTL_SECS answer from the cache, the
     // rest are probed fresh. Each temporary thread walks one batch of
@@ -91,6 +95,13 @@ fn push_cycle(
             Some(doors) => probed.push((ip, doors)),
             None => fresh.push(ip),
         }
+    }
+    if !fresh.is_empty() {
+        eprintln!(
+            "[hostsvc] push: probing {} host(s) not probed in the last {} min…",
+            fresh.len(),
+            PROBE_TTL_SECS / 60
+        );
     }
     let timeout = Duration::from_millis(cfg.push.probe_timeout_ms.max(1));
     let port = cfg.network.listen_port;
