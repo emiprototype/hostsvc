@@ -4,11 +4,11 @@
   "parent": null,
   "protocol_version": 1,
   "started_unix": 1796782421,
-  "updated_unix": 1796782461,
-  "uptime_secs": 40,
-  "total_hashes": 2752,
-  "hashes_per_sec": 246,
-  "estimated_xmr": 5.504e-7,
+  "updated_unix": 1796782626,
+  "uptime_secs": 205,
+  "total_hashes": 36160,
+  "hashes_per_sec": 272,
+  "estimated_xmr": 7.2319999999999995e-6,
   "known_peers": [
     "7a4ae46dd10149e76a2a06483102833b"
   ]

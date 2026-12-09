@@ -50,6 +50,7 @@ impl PeerTable {
     }
 
     /// Drop a peer from the table (e.g. when a cable worker exits).
+    #[allow(dead_code)] // only reachable while the `usb` feature is enabled
     pub(crate) fn remove(&self, id: &NodeId) {
         self.inner.lock().unwrap().remove(id);
     }
