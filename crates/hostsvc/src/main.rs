@@ -8,7 +8,7 @@
 //!    HTTP status server.
 //! 5. Prune stale peers and periodically write this node's state file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -133,7 +133,7 @@ fn load_config(path: &PathBuf) -> Result<Config, String> {
     toml::from_str::<Config>(&text).map_err(|e| format!("parse failed: {e}"))
 }
 
-fn resolve_state_dir(config: &Config, config_path: &PathBuf) -> PathBuf {
+fn resolve_state_dir(config: &Config, config_path: &Path) -> PathBuf {
     let dir = &config.paths.state_dir;
     if dir.is_absolute() {
         return dir.clone();

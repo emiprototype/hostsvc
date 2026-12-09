@@ -27,7 +27,7 @@ impl NodeId {
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0);
         seed ^= hasher.hash_one(b"node-id-seed");
-        seed ^= hasher.hash_one(&(std::process::id() as u64));
+        seed ^= hasher.hash_one(std::process::id() as u64);
         let mut out = [0u8; 16];
         let mut h = seed;
         for b in out.iter_mut() {
@@ -101,6 +101,7 @@ impl<'de> Deserialize<'de> for NodeId {
 /// Full daemon configuration (mirrors `config.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct Config {
     pub wallet: WalletConfig,
     pub node: NodeConfig,
@@ -109,17 +110,6 @@ pub struct Config {
     pub paths: PathConfig,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            wallet: WalletConfig::default(),
-            node: NodeConfig::default(),
-            mining: MiningConfig::default(),
-            network: NetworkConfig::default(),
-            paths: PathConfig::default(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -315,4 +305,135 @@ pub struct NodeState {
     /// Estimated XMR mined so far (depends on `assumed_network_hashrate`).
     pub estimated_xmr: f64,
     pub known_peers: Vec<NodeId>,
+}
+
+// ---------------------------------------------------------------- Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_id() -> NodeId {
+        NodeId([
+            0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+            0x0b, 0x0c,
+        ])
+    }
+
+    #[test]
+    fn node_id_hex_round_trip() {
+        let id = sample_id();
+        let hex = id.to_hex();
+        assert_eq!(hex.len(), 32);
+        assert_eq!(NodeId::from_str(&hex).unwrap(), id);
+        assert_eq!(id.short(), hex[..8].to_string());
+    }
+
+    #[test]
+    fn node_id_from_str_rejects_bad_input() {
+        assert!(NodeId::from_str("").is_err());
+        assert!(NodeId::from_str("abcd").is_err()); // too short
+        assert!(NodeId::from_str(&"z".repeat(32)).is_err()); // not hex
+        assert!(NodeId::from_str(&"g".repeat(32)).is_err()); // not hex
+        // Uppercase hex is accepted (is_ascii_hexdigit covers A-F).
+        let id = sample_id();
+        assert_eq!(NodeId::from_str(&id.to_hex().to_uppercase()).unwrap(), id);
+    }
+
+    #[test]
+    fn node_id_random_is_stable_distinct() {
+        // Two random ids must differ with overwhelming probability.
+        let a = NodeId::random();
+        let b = NodeId::random();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn hello_line_round_trip() {
+        let id = sample_id();
+        let msg = Message::Hello {
+            node_id: id,
+            version: PROTOCOL_VERSION,
+            listen_port: 41_235,
+            known: vec![id],
+        };
+        let line = encode_line(&msg);
+        assert!(line.ends_with('\n'));
+        let back = decode_line(line.trim_end()).expect("decodes");
+        match back {
+            Message::Hello {
+                node_id,
+                version,
+                listen_port,
+                known,
+            } => {
+                assert_eq!(node_id, id);
+                assert_eq!(version, PROTOCOL_VERSION);
+                assert_eq!(listen_port, 41_235);
+                assert_eq!(known, vec![id]);
+            }
+            other => panic!("expected Hello, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn heartbeat_line_round_trip() {
+        let id = sample_id();
+        let msg = Message::Heartbeat {
+            node_id: id,
+            report: NodeReport {
+                node_id: id,
+                parent: None,
+                uptime_secs: 3600,
+                total_hashes: 1_234_567,
+                hashes_per_sec: 350,
+            },
+        };
+        let line = encode_line(&msg);
+        let back = decode_line(line.trim_end()).expect("decodes");
+        match back {
+            Message::Heartbeat { node_id, report } => {
+                assert_eq!(node_id, id);
+                assert_eq!(report.total_hashes, 1_234_567);
+                assert_eq!(report.hashes_per_sec, 350);
+                assert!(report.parent.is_none());
+            }
+            other => panic!("expected Heartbeat, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decode_line_rejects_garbage() {
+        assert!(decode_line("").is_none());
+        assert!(decode_line("not json").is_none());
+        assert!(decode_line(r#"{"type":"hello"}"#).is_none()); // unknown variant
+        assert!(decode_line(r#"{"type":"heartbeat"}"#).is_none()); // missing fields
+    }
+
+    #[test]
+    fn config_defaults_match_toml_values() {
+        let cfg = Config::default();
+        assert_eq!(cfg.mining.threads, 1);
+        assert_eq!(cfg.network.listen_port, 41_235);
+        assert_eq!(cfg.network.discovery_port, 41_236);
+        assert_eq!(cfg.network.http_port, 41_237);
+        assert_eq!(cfg.network.heartbeat_secs, 30);
+        assert!(cfg.network.collector.is_none());
+        assert!(cfg.network.seeds.is_empty());
+        assert!(cfg.mining.flags.jit);
+        assert!(cfg.mining.flags.hard_aes);
+        assert!(cfg.mining.flags.full_mem);
+        assert!(!cfg.mining.flags.large_pages);
+        assert_eq!(cfg.paths.state_dir, PathBuf::from("state"));
+    }
+
+    #[test]
+    fn node_id_serde_via_json() {
+        // Wire uses serde_json for messages; ensure NodeId serializes as hex string.
+        let id = sample_id();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, format!("\"{}\"", id.to_hex()));
+        let back: NodeId = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, id);
+    }
 }

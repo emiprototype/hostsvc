@@ -5,7 +5,7 @@
 //! ratatui TUI that refreshes every `--interval` seconds (default 2) and quits
 //! on `q`/`Esc`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
@@ -132,7 +132,7 @@ fn move_selection(state: &mut TableState, delta: i64) {
     state.select(Some(next as usize));
 }
 
-fn ui(f: &mut Frame, state_dir: &PathBuf, selected: &mut TableState) {
+fn ui(f: &mut Frame, state_dir: &Path, selected: &mut TableState) {
     let states = state::read_all(state_dir);
     let area = f.area();
 

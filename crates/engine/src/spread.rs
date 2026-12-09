@@ -130,7 +130,7 @@ impl NodeNet {
         let parent = self.parent.lock().unwrap();
         NodeReport {
             node_id: self.node_id,
-            parent: parent.clone(),
+            parent: *parent,
             uptime_secs: self.uptime_secs(),
             total_hashes: self.stats.total_hashes(),
             hashes_per_sec: self.stats.hashes_per_sec(),

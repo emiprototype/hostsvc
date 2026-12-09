@@ -35,6 +35,6 @@ pub fn read_all(state_dir: &Path) -> Vec<NodeState> {
             }
         }
     }
-    out.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+    out.sort_by_key(|a| a.node_id);
     out
 }

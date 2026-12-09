@@ -1,0 +1,31 @@
+# Elevated performance test instance (node-03)
+
+[wallet]
+address = "483kJHHuKUsKx18JaxAudmLeAJEWLLS4P3h7G5GvjC5Ya2HriRwDDZkV27bqWz6mo6DFpzEy2q7gV1WgoUJZTGFjHRDVkdT"
+view_key = ""
+
+[node]
+name = "node-03"
+
+[mining]
+threads = 1
+assumed_network_hashrate = 3_000_000_000
+block_reward_xmr = 0.6
+
+[mining.flags]
+jit = true
+hard_aes = true
+full_mem = true
+large_pages = false
+argon2_ssd = false
+
+[network]
+listen_port = 41239
+discovery_port = 41240
+http_port = 41241
+collector = "127.0.0.1:41239"
+heartbeat_secs = 30
+seeds = []
+
+[paths]
+state_dir = "state-test"
