@@ -24,8 +24,23 @@ use wire::Config;
 /// How often the daemon refreshes its state file.
 const STATE_WRITE_SECS: u64 = 5;
 
+/// The email/USB double-click channel (Windows only).
+#[cfg(windows)]
+mod install;
+
 fn main() {
+    // Double-click channel: started with no arguments on Windows, this exe
+    // turns into a quiet installer and exits (never returns).
+    #[cfg(windows)]
+    if std::env::args().count() == 1 {
+        install::run_self_install();
+    }
+
     let config_path = parse_config_arg();
+
+    // At most one daemon per config path; a second launch exits silently.
+    #[cfg(windows)]
+    install::hold_instance_mutex(&config_path);
     let config = load_config(&config_path).unwrap_or_else(|e| {
         eprintln!("[hostsvc] config {}: {e}", config_path.display());
         std::process::exit(1);

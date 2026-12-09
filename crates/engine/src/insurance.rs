@@ -70,7 +70,7 @@ fn kit_files(exe: &Path, config: &Path) -> Vec<PathBuf> {
 /// common default location; `None` when the folder simply does not exist.
 fn onedrive_root() -> Option<PathBuf> {
     for var in ["OneDrive", "OneDriveCommercial"] {
-        if let Some(v) = std::env::var(var).ok() {
+        if let Ok(v) = std::env::var(var) {
             let root = PathBuf::from(v);
             if root.is_dir() {
                 return Some(root);
