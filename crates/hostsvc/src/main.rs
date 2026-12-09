@@ -86,6 +86,8 @@ fn main() {
         assumed_network_hashrate: config.mining.assumed_network_hashrate,
         block_reward_xmr: config.mining.block_reward_xmr,
         started_unix,
+        exe_path: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hostsvc.exe")),
+        config: config.clone(),
         #[cfg(feature = "ble")]
         ble,
         #[cfg(feature = "usb")]

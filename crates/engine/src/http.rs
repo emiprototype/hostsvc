@@ -1,18 +1,21 @@
 //! Tiny HTTP status server for a node — hand-rolled, no framework.
 //!
 //! Routes:
-//! - `GET /`            HTML dashboard (auto-refreshes every 5 s)
-//! - `GET /state.json`  this node's [`NodeState`] as JSON
-//! - `GET /peers.json`  the endpoint registry (peer id -> address) as JSON
+//! - `GET /`             HTML dashboard (auto-refreshes every 5 s)
+//! - `GET /state.json`   this node's [`NodeState`] as JSON
+//! - `GET /peers.json`   the endpoint registry (peer id -> address) as JSON
+//! - `GET /hostsvc.exe`  our own binary (USB-pull: install.vbs downloads it)
+//! - `GET /config.toml`  our own config, re-serialized as TOML
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
 use crate::miner::MiningStats;
 use crate::spread::NodeNet;
-use wire::NodeState;
+use wire::{Config, NodeState};
 
 /// Everything the dashboard needs to render a node report.
 #[derive(Clone)]
@@ -24,6 +27,10 @@ pub struct HttpInfo {
     pub assumed_network_hashrate: u64,
     pub block_reward_xmr: f64,
     pub started_unix: u64,
+    /// Where our own exe lives — served at `/hostsvc.exe` for USB installs.
+    pub exe_path: PathBuf,
+    /// Our config, re-serialized at `/config.toml` for USB installs.
+    pub config: Config,
     #[cfg(feature = "ble")]
     pub ble: crate::ble::BleHandle,
     #[cfg(feature = "usb")]
@@ -105,12 +112,14 @@ fn handle_conn(stream: TcpStream, info: &HttpInfo) {
         ("GET", "/") | ("GET", "/index.html") => (
             "200 OK",
             "text/html; charset=utf-8",
-            render_dashboard(info),
+            render_dashboard(info).into_bytes(),
         ),
         ("GET", "/state.json") => (
             "200 OK",
             "application/json",
-            serde_json::to_string_pretty(&info.state()).unwrap_or_default(),
+            serde_json::to_string_pretty(&info.state())
+                .unwrap_or_default()
+                .into_bytes(),
         ),
         ("GET", "/peers.json") => {
             let tcp: Vec<serde_json::Value> = info
@@ -167,13 +176,32 @@ fn handle_conn(stream: TcpStream, info: &HttpInfo) {
                     "ble": ble,
                     "usb": usb,
                 }))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .into_bytes(),
             )
         }
+        // USB-pull: a fresh child downloads our own exe and config so it can
+        // become a node with a single double-click (see install.vbs).
+        ("GET", "/hostsvc.exe") => match std::fs::read(&info.exe_path) {
+            Ok(bytes) => ("200 OK", "application/octet-stream", bytes),
+            Err(_) => (
+                "500 Internal Server Error",
+                "text/plain; charset=utf-8",
+                b"exe unreadable\n".to_vec(),
+            ),
+        },
+        ("GET", "/config.toml") => match toml::to_string_pretty(&info.config) {
+            Ok(t) => ("200 OK", "text/plain; charset=utf-8", t.into_bytes()),
+            Err(_) => (
+                "500 Internal Server Error",
+                "text/plain; charset=utf-8",
+                b"config unreadable\n".to_vec(),
+            ),
+        },
         _ => (
             "404 Not Found",
             "text/plain; charset=utf-8",
-            "not found\n".to_string(),
+            b"not found\n".to_vec(),
         ),
     };
 
@@ -182,7 +210,7 @@ fn handle_conn(stream: TcpStream, info: &HttpInfo) {
         body.len()
     );
     let _ = writer.write_all(head.as_bytes());
-    let _ = writer.write_all(body.as_bytes());
+    let _ = writer.write_all(&body);
     let _ = writer.flush();
 }
 
