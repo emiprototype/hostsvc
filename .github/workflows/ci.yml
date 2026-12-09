@@ -36,6 +36,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      - name: Install Linux system deps (dbus for btleplug)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Build (all features)
         run: cargo build --workspace --all-features --target ${{ matrix.target }}
       - name: Test wire (protocol round-trips)
