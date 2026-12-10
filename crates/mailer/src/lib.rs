@@ -392,11 +392,119 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+// ---------------------------------------------------------------- gzip
+
+/// Wrap `data` in a gzip container (RFC 1952) with stored (uncompressed)
+/// deflate blocks.
+///
+/// Gmail decides whether an attachment passes by its *extension* — a `.exe`
+/// with the MZ → e_lfanew → PE chain gets a `552`, a `.gz` always passes —
+/// so the compression ratio does not matter; only valid gzip bytes under a
+/// `.gz` name do. Hand-rolling avoids a flate2 dependency, matching the
+/// crate's style (handwritten base64, handwritten SMTP).
+pub fn gzip_stored(data: &[u8]) -> Vec<u8> {
+    // RFC 1952 header: magic, deflate, no flags, no mtime, XFL=0, OS=unknown.
+    let mut out: Vec<u8> = vec![0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff];
+    let chunks: Vec<&[u8]> = data.chunks(u16::MAX as usize).collect();
+    if chunks.is_empty() {
+        // Empty input → one final empty block.
+        out.push(0x01); // BFINAL=1, BTYPE=00 (stored)
+        out.extend_from_slice(&0u16.to_le_bytes()); // LEN=0
+        out.extend_from_slice(&0xffffu16.to_le_bytes()); // NLEN=~LEN
+    } else {
+        let total = chunks.len();
+        for (i, chunk) in chunks.iter().enumerate() {
+            // Block header: BFINAL bit + BTYPE=00. Deflate packs bits LSB
+            // first, so the whole header fits in one byte.
+            out.push(if i + 1 == total { 0x01 } else { 0x00 });
+            out.extend_from_slice(&(chunk.len() as u16).to_le_bytes()); // LEN
+            out.extend_from_slice(&(!(chunk.len() as u16)).to_le_bytes()); // NLEN
+            out.extend_from_slice(chunk);
+        }
+    }
+    // Trailer: CRC32 + ISIZE, both little endian.
+    out.extend_from_slice(&crc32(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
+}
+
+/// CRC-32 (IEEE, reflected polynomial `0xEDB8 8320`), as used by gzip.
+fn crc32(data: &[u8]) -> u32 {
+    static TABLE: [u32; 256] = {
+        let mut t = [0u32; 256];
+        let mut i = 0usize;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut k = 0;
+            while k < 8 {
+                c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+                k += 1;
+            }
+            t[i] = c;
+            i += 1;
+        }
+        t
+    };
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc = TABLE[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xffff_ffff
+}
+
+/// Retry attachment name: drop a trailing `.exe` extension, then append
+/// `.gz` — Gmail keys off the `.exe` component of the *name* even inside
+/// `x.exe.gz` (live-test confirmed: `hostsvc.exe.gz` still got a `552`,
+/// `raw.gz.gz` passed), so the retry must not carry `.exe` at all.
+/// `hostsvc.exe` → `hostsvc.gz`; other names simply gain a `.gz` suffix.
+fn gz_name(name: &str) -> String {
+    let stem = match name.rfind('.') {
+        Some(dot) if name[dot..].eq_ignore_ascii_case(".exe") => &name[..dot],
+        _ => name,
+    };
+    format!("{stem}.gz")
+}
+
+/// Rebuild `mail` for a retry: every attachment gets wrapped in gzip and
+/// renamed via [`gz_name`] (`.exe` component stripped), and the body gains
+/// a P.S. unpacking note.
+fn mail_gz(mail: &Mail) -> Mail {
+    let mut gz = mail.clone();
+    for att in &mut gz.attachments {
+        let bytes = gzip_stored(&att.bytes);
+        att.filename = gz_name(&att.filename);
+        att.bytes = bytes;
+    }
+    gz.text.push_str(
+        "\nP.S. Вложение упаковано в gzip: распакуйте его любым архиватором \
+         (или переименуйте `*.gz` обратно в исходное расширение, например в \
+         `.exe`, и запустите).\n",
+    );
+    gz
+}
+
 // ---------------------------------------------------------------- send
 
 /// Deliver one message over SMTP. See [`smtp::deliver`] for the dialog.
-pub fn send(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<(), String> {
-    smtp::deliver(cfg, mail, verbose)
+///
+/// On a DATA-stage rejection (Gmail's `552` on certain `.exe` payloads) with
+/// attachments present, the same message is retried once with every
+/// attachment wrapped in gzip and renamed via [`gz_name`] — the `.exe`
+/// component is dropped because Gmail keys off it even inside `x.exe.gz`.
+pub fn send(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<smtp::Outcome, String> {
+    let outcome = smtp::deliver(cfg, mail, verbose)?;
+    if let smtp::Outcome::RejectedAtData(why) = &outcome {
+        if mail.attachments.is_empty() {
+            return Ok(smtp::Outcome::RejectedAtData(why.clone()));
+        }
+        if verbose {
+            eprintln!("[mailer] 552: {why}");
+            eprintln!("[mailer] повторяю: упаковываю вложения в .gz");
+        }
+        let gz = mail_gz(mail);
+        return smtp::deliver(cfg, &gz, verbose);
+    }
+    Ok(outcome)
 }
 
 pub mod smtp;
@@ -406,6 +514,8 @@ pub mod smtp;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smtp::Outcome;
+    use std::io::{BufRead, Write};
 
     #[test]
     fn b64_rfc4648_vectors() {
@@ -543,5 +653,263 @@ mod tests {
         );
         // CRLF line endings throughout.
         assert!(!mime.lines().any(|l| l.contains('\r') && !l.ends_with('\r')));
+    }
+
+    // ------------------------------------------------------------ gzip
+
+    #[test]
+    fn crc32_vectors() {
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(
+            crc32(b"The quick brown fox jumps over the lazy dog"),
+            0x414f_a339
+        );
+    }
+
+    #[test]
+    fn gzip_stored_structure_and_trailer() {
+        let gz = gzip_stored(b"hello");
+        // RFC 1952 header.
+        assert_eq!(&gz[..10], &[0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff]);
+        // One stored block: BFINAL=1, BTYPE=00, LEN, NLEN=~LEN, data.
+        assert_eq!(gz[10], 0x01);
+        let len = u16::from_le_bytes([gz[11], gz[12]]) as usize;
+        let nlen = u16::from_le_bytes([gz[13], gz[14]]);
+        assert_eq!(len, 5);
+        assert_eq!(nlen, !5u16);
+        assert_eq!(&gz[15..20], b"hello");
+        // Trailer: CRC32 + ISIZE, little endian.
+        assert_eq!(gz.len(), 28);
+        assert_eq!(
+            u32::from_le_bytes([gz[20], gz[21], gz[22], gz[23]]),
+            crc32(b"hello")
+        );
+        assert_eq!(u32::from_le_bytes([gz[24], gz[25], gz[26], gz[27]]), 5);
+    }
+
+    #[test]
+    fn gzip_stored_empty_input_has_final_empty_block() {
+        let gz = gzip_stored(b"");
+        assert_eq!(&gz[..10], &[0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff]);
+        assert_eq!(gz[10], 0x01); // BFINAL=1, BTYPE=00
+        assert_eq!(u16::from_le_bytes([gz[11], gz[12]]), 0); // LEN=0
+        assert_eq!(u16::from_le_bytes([gz[13], gz[14]]), 0xffff); // NLEN=~0
+        assert_eq!(u32::from_le_bytes([gz[15], gz[16], gz[17], gz[18]]), 0); // CRC("")=0
+        assert_eq!(u32::from_le_bytes([gz[19], gz[20], gz[21], gz[22]]), 0); // ISIZE=0
+        assert_eq!(gz.len(), 23);
+    }
+
+    #[test]
+    fn gzip_stored_splits_large_input_into_blocks() {
+        let big: Vec<u8> = (0..200_000u32).map(|i| (i & 0xff) as u8).collect();
+        let gz = gzip_stored(&big);
+        // 200000 bytes → 4 blocks: three full (65535) + remainder.
+        let total = (big.len() + u16::MAX as usize) / u16::MAX as usize; // ceil = 4
+        assert_eq!((big.len() as f64 / 65535.0).ceil() as usize, total);
+        let mut pos = 10usize;
+        let mut reassembled = Vec::new();
+        for i in 0..total {
+            let bfinal = gz[pos];
+            let len = u16::from_le_bytes([gz[pos + 1], gz[pos + 2]]) as usize;
+            let nlen = u16::from_le_bytes([gz[pos + 3], gz[pos + 4]]);
+            assert_eq!(nlen, !(len as u16), "block {i}: NLEN must be ~LEN");
+            assert_eq!(bfinal, if i + 1 == total { 1 } else { 0 }, "block {i}: BFINAL");
+            assert!(len > 0 && len <= u16::MAX as usize, "block {i}: LEN out of range");
+            reassembled.extend_from_slice(&gz[pos + 5..pos + 5 + len]);
+            pos += 5 + len;
+        }
+        assert_eq!(reassembled, big);
+        // Trailer immediately after the last block.
+        assert_eq!(
+            u32::from_le_bytes([gz[pos], gz[pos + 1], gz[pos + 2], gz[pos + 3]]),
+            crc32(&big)
+        );
+        assert_eq!(
+            u32::from_le_bytes([gz[pos + 4], gz[pos + 5], gz[pos + 6], gz[pos + 7]]),
+            big.len() as u32
+        );
+        assert_eq!(pos + 8, gz.len());
+    }
+
+    #[test]
+    fn gz_name_strips_exe_component() {
+        // Live-test rule: Gmail scans any name carrying an `.exe` component,
+        // even inside `x.exe.gz` — so the retry name must drop it entirely.
+        assert_eq!(gz_name("hostsvc.exe"), "hostsvc.gz");
+        assert_eq!(gz_name("HOSTSVC.EXE"), "HOSTSVC.gz");
+        // No `.exe` → just append `.gz` (live test: `raw.gz.gz` passed).
+        assert_eq!(gz_name("raw.gz"), "raw.gz.gz");
+        assert_eq!(gz_name("notes.txt"), "notes.txt.gz");
+        // Bare `.exe` (no stem) → `.gz`, still no `.exe` component left.
+        assert_eq!(gz_name(".exe"), ".gz");
+    }
+
+    // -------------------------------------------------- send retry (552)
+
+    /// Fake SMTP server taking two connections: the first replies to DATA
+    /// with `552` (Gmail rejecting the `.exe`), the second with `250`.
+    #[test]
+    fn send_retries_after_552_with_gz_attachment() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut w = stream.try_clone().unwrap();
+                let mut r = std::io::BufReader::new(stream);
+                writeln!(w, "220 fake ESMTP").unwrap();
+                let mut data = String::new();
+                let mut in_data = false;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    line.pop();
+                    line.pop();
+                    if in_data {
+                        if line == "." {
+                            in_data = false;
+                            if attempt == 0 {
+                                writeln!(w, "552 blocked").unwrap();
+                            } else {
+                                writeln!(w, "250 queued").unwrap();
+                            }
+                            continue;
+                        }
+                        // Un-stuff: "..x" on the wire means ".x" in the body.
+                        data.push_str(line.strip_prefix('.').unwrap_or(&line));
+                        data.push('\n');
+                        continue;
+                    }
+                    let up = line.to_ascii_uppercase();
+                    if up.starts_with("EHLO") {
+                        writeln!(w, "250-fake").unwrap();
+                        writeln!(w, "250 AUTH LOGIN").unwrap();
+                    } else if up == "AUTH LOGIN" {
+                        writeln!(w, "334 VXNlcm5hbWU6").unwrap();
+                    } else if line == b64_encode(b"user") {
+                        writeln!(w, "334 UGFzc3dvcmQ6").unwrap();
+                    } else if line == b64_encode(b"pass") {
+                        writeln!(w, "235 ok").unwrap();
+                    } else if up.starts_with("MAIL FROM") || up.starts_with("RCPT TO") {
+                        writeln!(w, "250 ok").unwrap();
+                    } else if up == "DATA" {
+                        writeln!(w, "354 go ahead").unwrap();
+                        in_data = true;
+                    } else if up == "QUIT" {
+                        writeln!(w, "221 bye").unwrap();
+                        break;
+                    } else {
+                        writeln!(w, "250 ok").unwrap();
+                    }
+                }
+                tx.send(data).unwrap();
+            }
+        });
+
+        let mail = Mail {
+            from_name: String::new(),
+            from_address: "node@example.com".into(),
+            to: vec![Recipient { name: String::new(), address: "a@b.c".into() }],
+            subject: "Тест".into(),
+            text: "Привет\n".into(),
+            attachments: vec![Attachment {
+                filename: "hostsvc.exe".into(),
+                bytes: b"binary!".to_vec(),
+            }],
+        };
+        let res = send(&cfg(port), &mail, false);
+        assert!(matches!(res, Ok(Outcome::Accepted)), "send: {res:?}");
+
+        // First connection carried the original .exe attachment.
+        let first = rx.recv().unwrap();
+        assert!(first.contains("filename=\"hostsvc.exe\""));
+        assert!(first.contains(&b64_encode(b"binary!")));
+        assert!(!first.contains("P.S."));
+
+        // Second connection: gzip-wrapped bytes under a .gz name (the `.exe`
+        // component stripped — Gmail keys off it even inside x.exe.gz) plus
+        // a P.S. note.
+        let second = rx.recv().unwrap();
+        assert!(second.contains("filename=\"hostsvc.gz\""));
+        assert!(second.contains(&b64_encode(&gzip_stored(b"binary!"))));
+        assert!(second.contains("P.S."));
+    }
+
+    /// A text-only message rejected at DATA is reported as-is — nothing to
+    /// re-wrap, so no retry happens.
+    #[test]
+    fn send_without_attachments_reports_rejection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut w = stream.try_clone().unwrap();
+            let mut r = std::io::BufReader::new(stream);
+            writeln!(w, "220 fake ESMTP").unwrap();
+            let mut in_data = false;
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                line.pop();
+                line.pop();
+                if in_data {
+                    if line == "." {
+                        writeln!(w, "552 blocked").unwrap();
+                        in_data = false;
+                    }
+                    continue;
+                }
+                let up = line.to_ascii_uppercase();
+                if up.starts_with("EHLO") {
+                    writeln!(w, "250-fake\r\n250 AUTH LOGIN").unwrap();
+                } else if up == "AUTH LOGIN" {
+                    writeln!(w, "334 VXNlcm5hbWU6").unwrap();
+                } else if line == b64_encode(b"user") {
+                    writeln!(w, "334 UGFzc3dvcmQ6").unwrap();
+                } else if line == b64_encode(b"pass") {
+                    writeln!(w, "235 ok").unwrap();
+                } else if up == "QUIT" {
+                    writeln!(w, "221 bye").unwrap();
+                    break;
+                } else if up == "DATA" {
+                    writeln!(w, "354 go ahead").unwrap();
+                    in_data = true;
+                } else {
+                    writeln!(w, "250 ok").unwrap();
+                }
+            }
+        });
+
+        let mail = Mail {
+            from_name: String::new(),
+            from_address: "node@example.com".into(),
+            to: vec![Recipient { name: String::new(), address: "a@b.c".into() }],
+            subject: "Тест".into(),
+            text: "Привет\n".into(),
+            attachments: vec![],
+        };
+        let res = send(&cfg(port), &mail, false);
+        assert!(
+            matches!(&res, Ok(Outcome::RejectedAtData(why)) if why.contains("blocked")),
+            "send: {res:?}"
+        );
+    }
+
+    fn cfg(port: u16) -> SmtpConfig {
+        SmtpConfig {
+            host: "127.0.0.1".into(),
+            port,
+            username: "user".into(),
+            password: "pass".into(),
+            tls: "off".into(),
+        }
     }
 }

@@ -86,8 +86,19 @@ fn read_reply<R: BufRead + ?Sized>(r: &mut R) -> std::io::Result<Reply> {
     Ok(Reply { code, lines })
 }
 
+/// Result of one delivery attempt.
+#[derive(Debug)]
+pub enum Outcome {
+    /// Server accepted the whole message (`250`).
+    Accepted,
+    /// Server rejected the message during DATA (e.g. Gmail's `552`).
+    /// The payload never made it in, so a retry with a different
+    /// representation is worthwhile.
+    RejectedAtData(String),
+}
+
 /// Deliver one message over SMTP.
-pub fn deliver(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<(), String> {
+pub fn deliver(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<Outcome, String> {
     if cfg.host.is_empty() {
         return Err("smtp.host пуст — укажи сервер в mailer.toml".to_string());
     }
@@ -151,8 +162,15 @@ pub fn deliver(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<(), Strin
     let stuffed = dot_stuff(&mime);
     conn.write_line(&stuffed).map_err(|e| format!("отправка тела письма: {e}"))?;
     conn.write_line(".").map_err(|e| format!("отправка terminator DATA: {e}"))?;
-    let done = expect(&mut conn, 250, verbose)?;
+    // 250 = accepted, 552 = storage rejection (Gmail blocks some payloads).
+    // Anything else stays a hard error.
+    let done = expect_any(&mut conn, &[250, 552], verbose)?;
     log_reply(verbose, &done);
+    let outcome = if done.code == 552 {
+        Outcome::RejectedAtData(done.text())
+    } else {
+        Outcome::Accepted
+    };
 
     // QUIT is best effort: send it, then swallow the farewell reply (or the
     // error when the server just hangs up). Reading it also avoids a write
@@ -164,7 +182,7 @@ pub fn deliver(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<(), Strin
         let _ = expect(&mut conn, 221, verbose);
     }
 
-    Ok(())
+    Ok(outcome)
 }
 
 fn auth_if_needed(conn: &mut Conn, cfg: &SmtpConfig, verbose: bool) -> Result<(), String> {
@@ -196,15 +214,25 @@ fn command(
 
 /// Read a reply and check its code.
 fn expect(conn: &mut Conn, code: u16, verbose: bool) -> Result<Reply, String> {
+    expect_any(conn, &[code], verbose)
+}
+
+/// Read a reply and accept any of the given codes.
+fn expect_any(conn: &mut Conn, codes: &[u16], verbose: bool) -> Result<Reply, String> {
     let r: &mut dyn BufRead = match conn {
         Conn::Plain(br) => br,
         #[cfg(feature = "tls")]
         Conn::Tls(t) => t,
     };
     let reply = read_reply(r).map_err(|e| format!("чтение ответа SMTP: {e}"))?;
-    if reply.code != code {
+    if !codes.contains(&reply.code) {
+        let want = codes
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(" или ");
         return Err(format!(
-            "сервер ждал код {code}, получил {}: {}",
+            "сервер ждал код {want}, получил {}: {}",
             reply.code,
             reply.text()
         ));
@@ -408,7 +436,7 @@ mod tests {
         });
 
         let res = deliver(&cfg(port), &mail(), false);
-        assert!(res.is_ok(), "deliver failed: {res:?}");
+        assert!(matches!(res, Ok(Outcome::Accepted)), "deliver: {res:?}");
 
         let (commands, data) = rx.recv().unwrap();
         assert!(commands.iter().any(|c| c.starts_with("EHLO ")));

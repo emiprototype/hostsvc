@@ -77,10 +77,13 @@ fn main() {
     }
 
     match mailer::send(&cfg.smtp, &mail, cli.verbose) {
-        Ok(()) => eprintln!(
+        Ok(mailer::smtp::Outcome::Accepted) => eprintln!(
             "[mailer] письмо отправлено: {} (вложений: {})",
             mailer::format_to(&mail.to),
             mail.attachments.len()
+        ),
+        Ok(mailer::smtp::Outcome::RejectedAtData(why)) => eprintln!(
+            "[mailer] сервер отбил письмо на DATA: {why}"
         ),
         Err(e) => {
             eprintln!("[mailer] отправка не удалась: {e}");
