@@ -4,6 +4,11 @@
 //! Without flags: one-shot plain report. With `--watch`/`-w`: interactive
 //! ratatui TUI that refreshes every `--interval` seconds (default 2) and quits
 //! on `q`/`Esc`.
+//!
+//! A node whose state file stopped updating (`--stale-after`, default 60 s)
+//! is reported as `стух`: the daemon rewrites its state every 5 s, so a long
+//! silence means the process or its machine is gone. Stale nodes stay visible
+//! (their hashes are real) but are marked and excluded from the live count.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,14 +28,26 @@ use engine::state;
 use wire::NodeState;
 
 fn main() {
-    let (state_dirs, watch, interval) = parse_args();
+    let (state_dirs, watch, interval, stale_after) = parse_args();
 
     let states = read_states(&state_dirs);
     if !watch {
-        print_report(&states);
+        print_report(&states, stale_after);
         return;
     }
-    run_tui(state_dirs, interval);
+    run_tui(state_dirs, interval, stale_after);
+}
+
+/// State files untouched for longer than this mark a node `стух`: the daemon
+/// rewrites its state every 5 s, so anything past a minute of silence means
+/// the process or its machine is gone.
+const DEFAULT_STALE_AFTER_SECS: u64 = 60;
+
+/// A node is stale when its state file stopped updating more than
+/// `stale_after` seconds ago. Stale nodes stay listed (their hashes are real)
+/// but are marked and excluded from the live totals.
+fn is_stale(s: &NodeState, stale_after: u64) -> bool {
+    now_unix().saturating_sub(s.updated_unix) > stale_after
 }
 
 /// Reads and merges the state files of all given directories, de-duplicating
@@ -48,10 +65,11 @@ fn read_states(state_dirs: &[PathBuf]) -> Vec<NodeState> {
     out
 }
 
-fn parse_args() -> (Vec<PathBuf>, bool, u64) {
+fn parse_args() -> (Vec<PathBuf>, bool, u64, u64) {
     let mut state_dirs: Vec<PathBuf> = Vec::new();
     let mut watch = false;
     let mut interval = 2u64;
+    let mut stale_after = DEFAULT_STALE_AFTER_SECS;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--state-dir" {
@@ -66,6 +84,16 @@ fn parse_args() -> (Vec<PathBuf>, bool, u64) {
             if let Ok(n) = p.parse::<u64>() {
                 interval = n.max(1);
             }
+        } else if arg == "--stale-after" {
+            if let Some(p) = args.next() {
+                if let Ok(n) = p.parse::<u64>() {
+                    stale_after = n;
+                }
+            }
+        } else if let Some(p) = arg.strip_prefix("--stale-after=") {
+            if let Ok(n) = p.parse::<u64>() {
+                stale_after = n;
+            }
         }
     }
     if state_dirs.is_empty() {
@@ -74,18 +102,18 @@ fn parse_args() -> (Vec<PathBuf>, bool, u64) {
             if let Some(c) = exe.parent().map(|p| p.join("state")) {
                 if c.is_dir() {
                     state_dirs.push(c);
-                    return (state_dirs, watch, interval);
+                    return (state_dirs, watch, interval, stale_after);
                 }
             }
         }
         state_dirs.push(PathBuf::from("state"));
     }
-    (state_dirs, watch, interval)
+    (state_dirs, watch, interval, stale_after)
 }
 
 // ------------------------------------------------------------------ TUI
 
-fn run_tui(state_dirs: Vec<PathBuf>, interval: u64) {
+fn run_tui(state_dirs: Vec<PathBuf>, interval: u64, stale_after: u64) {
     enable_raw_mode().expect("raw mode");
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen).expect("alt screen");
@@ -94,7 +122,9 @@ fn run_tui(state_dirs: Vec<PathBuf>, interval: u64) {
     let mut selected = TableState::default();
 
     let result: Result<(), String> = loop {
-        terminal.draw(|f| ui(f, &state_dirs, &mut selected)).expect("draw");
+        terminal
+            .draw(|f| ui(f, &state_dirs, stale_after, &mut selected))
+            .expect("draw");
 
         // Poll events until the refresh interval elapsed or the user quits.
         let tick = Duration::from_secs(interval);
@@ -148,8 +178,9 @@ fn move_selection(state: &mut TableState, delta: i64) {
     state.select(Some(next as usize));
 }
 
-fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
+fn ui(f: &mut Frame, state_dirs: &[PathBuf], stale_after: u64, selected: &mut TableState) {
     let states = read_states(state_dirs);
+    let live = states.iter().filter(|s| !is_stale(s, stale_after)).count();
     let area = f.area();
 
     let outer = Layout::vertical([
@@ -177,7 +208,7 @@ fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::DarkGray))
             .title(Span::styled(
-                format!(" узлов: {} ", states.len()),
+                format!(" живых: {live} / всех: {} ", states.len()),
                 Style::default().fg(Color::Cyan),
             )),
     );
@@ -211,8 +242,14 @@ fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
     let rows: Vec<Row> = states
         .iter()
         .map(|s| {
+            let stale = is_stale(s, stale_after);
+            let mut name = truncate(&s.name, 16);
+            if stale {
+                // Shorten the name so the marker always fits the 16-char column.
+                name = format!("{} (стух)", truncate(&s.name, 9));
+            }
             Row::new(vec![
-                Cell::from(truncate(&s.name, 16)),
+                Cell::from(name),
                 Cell::from(s.node_id.short()),
                 Cell::from(human_duration(s.uptime_secs)),
                 Cell::from(human_count(s.total_hashes)),
@@ -220,6 +257,11 @@ fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
                 Cell::from(format!("{:.6}", s.estimated_xmr)),
                 Cell::from(s.known_peers.len().to_string()),
             ])
+            .style(if stale {
+                Style::default().fg(Color::DarkGray)
+            } else {
+                Style::default()
+            })
         })
         .collect();
 
@@ -248,11 +290,14 @@ fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
     }
     f.render_stateful_widget(table, outer[1], selected);
 
-    // Footer with totals and keybinds.
+    // Footer with totals over live nodes and keybinds.
     let mut total_hashes: u64 = 0;
     let mut total_hps: u64 = 0;
     let mut total_xmr: f64 = 0.0;
     for s in &states {
+        if is_stale(s, stale_after) {
+            continue;
+        }
         total_hashes += s.total_hashes;
         total_hps += s.hashes_per_sec;
         total_xmr += s.estimated_xmr;
@@ -263,8 +308,8 @@ fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
             Style::default().fg(Color::Black).bg(Color::Cyan),
         ),
         Span::raw(format!(
-            "узлов {}   хэш/с {}   хэшей {}   XMR* {:.6}",
-            states.len(),
+            "живых узлов {}   хэш/с {}   хэшей {}   XMR* {:.6}",
+            live,
             human_rate(total_hps),
             human_count(total_hashes),
             total_xmr,
@@ -282,12 +327,18 @@ fn ui(f: &mut Frame, state_dirs: &[PathBuf], selected: &mut TableState) {
 
 // ------------------------------------------------- plain report (no TUI)
 
-fn print_report(states: &[NodeState]) {
+fn print_report(states: &[NodeState], stale_after: u64) {
+    let live: Vec<&NodeState> = states
+        .iter()
+        .filter(|s| !is_stale(s, stale_after))
+        .collect();
     println!("hostsvc — отчёт о заражении");
     println!(
-        "Обновлено: {}   Узлов: {}",
+        "Обновлено: {}   Узлов: {}   живых: {}   стух: {}",
         human_time(now_unix()),
-        states.len()
+        states.len(),
+        live.len(),
+        states.len() - live.len(),
     );
     println!();
 
@@ -297,22 +348,30 @@ fn print_report(states: &[NodeState]) {
     }
 
     println!(
-        "{:<12} {:<10} {:<14} {:>12} {:>12} {:>12} {:>7}",
+        "{:<16} {:<10} {:<14} {:>12} {:>12} {:>12} {:>7}",
         "УЗЕЛ", "ID", "АПТАЙМ", "ХЭШЕЙ", "ХЭШ/С", "XMR*", "ПИРЫ"
     );
-    println!("{}", "-".repeat(85));
+    println!("{}", "-".repeat(89));
 
     let mut total_hashes: u64 = 0;
     let mut total_hps: u64 = 0;
     let mut total_xmr: f64 = 0.0;
 
     for s in states {
-        total_hashes += s.total_hashes;
-        total_hps += s.hashes_per_sec;
-        total_xmr += s.estimated_xmr;
+        let stale = is_stale(s, stale_after);
+        let mut name = truncate(&s.name, 16);
+        if stale {
+            // Shorten the name so the marker always fits the 16-char column.
+            name = format!("{} (стух)", truncate(&s.name, 9));
+        }
+        if !stale {
+            total_hashes += s.total_hashes;
+            total_hps += s.hashes_per_sec;
+            total_xmr += s.estimated_xmr;
+        }
         println!(
-            "{:<12} {:<10} {:<14} {:>12} {:>12} {:>12.6} {:>7}",
-            truncate(&s.name, 12),
+            "{:<16} {:<10} {:<14} {:>12} {:>12} {:>12.6} {:>7}",
+            name,
             s.node_id.short(),
             human_duration(s.uptime_secs),
             human_count(s.total_hashes),
@@ -324,8 +383,8 @@ fn print_report(states: &[NodeState]) {
 
     println!();
     println!(
-        "ИТОГО:  узлов {}   хэш/с {}   хэшей {}   XMR* {:.6}",
-        states.len(),
+        "ИТОГО (живые):  узлов {}   хэш/с {}   хэшей {}   XMR* {:.6}",
+        live.len(),
         human_rate(total_hps),
         human_count(total_hashes),
         total_xmr,

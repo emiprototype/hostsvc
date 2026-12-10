@@ -97,10 +97,22 @@ fn push_cycle(
         }
     }
     if !fresh.is_empty() {
+        // Show the host list so a stuck or curious reader can see exactly who
+        // gets probed; long lists are cut with a "+N more" tail.
+        let listed: Vec<String> =
+            fresh.iter().take(16).map(|ip| ip.to_string()).collect();
+        let rest = fresh.len().saturating_sub(16);
+        let tail = if rest > 0 {
+            format!(" +{rest} more")
+        } else {
+            String::new()
+        };
         eprintln!(
-            "[hostsvc] push: probing {} host(s) not probed in the last {} min…",
+            "[hostsvc] push: probing {} host(s) not probed in the last {} min…: {}{}",
             fresh.len(),
-            PROBE_TTL_SECS / 60
+            PROBE_TTL_SECS / 60,
+            listed.join(", "),
+            tail,
         );
     }
     let timeout = Duration::from_millis(cfg.push.probe_timeout_ms.max(1));
