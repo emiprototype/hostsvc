@@ -123,13 +123,14 @@ pub fn deliver(cfg: &SmtpConfig, mail: &Mail, verbose: bool) -> Result<(), Strin
     // STARTTLS when requested (or auto + offered).
     let wants_tls = cfg.tls == "starttls" || (cfg.tls == "auto" && ehlo.has("STARTTLS"));
     if wants_tls && ehlo.has("STARTTLS") {
-        command(&mut conn, "STARTTLS", 220, verbose)?;
+        let r = command(&mut conn, "STARTTLS", 220, verbose)?;
+        log_reply(verbose, &r);
         conn = upgrade(conn, &cfg.host)?;
-        let re = expect(&mut conn, 220, verbose)?;
-        log_reply(verbose, &re);
+        // No fresh greeting after the handshake — unlike implicit TLS, the
+        // client speaks first here, so go straight to a second EHLO inside
+        // the encrypted tunnel. Waiting for a 220 would deadlock forever.
         let ehlo2 = command(&mut conn, &format!("EHLO {domain}"), 250, verbose)?;
         log_reply(verbose, &ehlo2);
-        // AUTH below uses ehlo2 (already past the upgrade).
         auth_if_needed(&mut conn, cfg, verbose)?;
     } else {
         auth_if_needed(&mut conn, cfg, verbose)?;

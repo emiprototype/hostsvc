@@ -3,3 +3,4 @@
 /state-node02
 /state-test
 *.log
+mailer.toml

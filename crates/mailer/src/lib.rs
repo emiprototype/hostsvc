@@ -61,6 +61,7 @@ pub struct FromConfig {
 
 /// Message content defaults.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MessageConfig {
     pub subject: String,
     pub text: String,
