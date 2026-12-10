@@ -36,10 +36,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - name: Install Linux system deps (dbus for btleplug, libudev for serialport)
+      - name: Install Linux system deps (dbus for btleplug, libudev for serialport, openssl for native-tls)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev libssl-dev pkg-config
       - name: Build (all features)
         run: cargo build --workspace --all-features --target ${{ matrix.target }}
       - name: Test wire (protocol round-trips)
         run: cargo test -p wire --target ${{ matrix.target }}
+      - name: Test mailer (SMTP dialog against fake server)
+        run: cargo test -p mailer --target ${{ matrix.target }}

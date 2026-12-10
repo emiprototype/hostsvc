@@ -5,6 +5,7 @@ members = [
     "crates/engine",
     "crates/hostsvc",
     "crates/hostrep",
+    "crates/mailer",
 ]
 
 [workspace.package]
