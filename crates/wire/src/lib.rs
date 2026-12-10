@@ -109,6 +109,27 @@ pub struct Config {
     pub network: NetworkConfig,
     pub paths: PathConfig,
     pub push: PushConfig,
+    pub stick: StickConfig,
+}
+
+/// The "plug it in and walk away" watcher (`engine::stick`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StickConfig {
+    /// Master switch. When false the watcher thread never starts.
+    pub enabled: bool,
+    /// Seconds between removable-drive polls. A stick must stay in the port
+    /// at least this long to be seen; 2 s catches even a quick unplug.
+    pub poll_secs: u64,
+}
+
+impl Default for StickConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            poll_secs: 2,
+        }
+    }
 }
 
 

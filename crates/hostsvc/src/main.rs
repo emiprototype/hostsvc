@@ -87,6 +87,12 @@ fn main() {
     // sticks that already look like ours. Own background thread, silent.
     engine::insurance::run(exe.clone(), config_path.clone());
 
+    // Stick watcher: "plug it in and walk away" — instant kit mirror plus a
+    // self-update when the stick carries a newer exe. Own background thread.
+    if config.stick.enabled {
+        engine::stick::run(exe.clone(), config_path.clone(), config.stick.poll_secs);
+    }
+
     // BLE channel (feature `ble`): scan for `_hostsvc` peripherals and track
     // their state as JSON. Best-effort — failures degrade to the TCP/UDP/HTTP/
     // seed channels, never to a crash.

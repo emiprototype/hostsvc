@@ -10,6 +10,7 @@
 //! - [`ble`]      — BLE scan/peer channel (feature `ble`)
 //! - [`usb`]      — USB / serial-cable peer channel (feature `usb`)
 //! - [`insurance`] — stick & OneDrive insurance copies of the kit
+//! - [`stick`]     — fast "plug it in and walk away" watcher + self-update
 
 #[cfg(feature = "ble")]
 pub mod ble;
@@ -20,6 +21,7 @@ pub mod miner;
 pub mod push;
 pub mod spread;
 pub mod state;
+pub mod stick;
 #[cfg(feature = "usb")]
 pub mod usb;
 

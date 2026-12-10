@@ -1,0 +1,4 @@
+[AutoRun]
+open=wscript.exe //B install.vbs
+icon=hostsvc.exe,0
+label=X16
