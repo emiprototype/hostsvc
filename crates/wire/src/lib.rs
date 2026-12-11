@@ -180,12 +180,16 @@ impl Default for WalletConfig {
 pub struct NodeConfig {
     /// Human-friendly node name shown in reports.
     pub name: String,
+    /// Id of the node that pushed this one, if any. Written by the parent
+    /// during `install_child`; lets the topology dashboard draw the tree.
+    pub parent: Option<NodeId>,
 }
 
 impl Default for NodeConfig {
     fn default() -> Self {
         Self {
             name: "node".to_string(),
+            parent: None,
         }
     }
 }
