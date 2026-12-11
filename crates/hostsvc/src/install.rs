@@ -8,9 +8,12 @@
 //! 2. Generate `config.toml` next to it (wallet constant, node name =
 //!    COMPUTERNAME, default ports, push enabled, no seeds — the network is
 //!    found via UDP discovery). An existing config is never overwritten.
-//! 3. Write a hidden autostart launcher into the Startup folder.
-//! 4. Launch the installed copy hidden (`CREATE_NO_WINDOW`), with its
-//!    output redirected to `service.log`, and exit.
+//! 3. Write a hidden autostart **watchdog** into the Startup folder: a VBS
+//!    loop that polls WMI for `hostsvc.exe` and restarts it within ~5 s
+//!    when it dies. This makes self-update seamless — a daemon that swaps
+//!    its exe simply exits, the loop brings the new image up.
+//! 4. Launch the watchdog hidden (`wscript //B`) and exit. The watchdog's
+//!    cmd redirect keeps the daemon's output in `service.log`.
 //!
 //! Idempotency: the daemon holds a named mutex for its whole life
 //! (`Global\hostsvc-<hash of config path>`). A second double-click sees the
@@ -114,7 +117,12 @@ pub fn run_self_install() -> ! {
         std::fs::write(&cfg_dst, config_template(&name)).expect("config.toml is writable");
     }
 
-    write_startup_launcher(&exe_dst, &cfg_dst, &log_dst);
+    // (Re)write the watchdog VBS first (errors still reach the console),
+    // then launch it. The watchdog loop brings the daemon up — or, when one
+    // is already running, leaves it alone — and keeps it alive after any
+    // future self-update. Spawning it instead of the exe directly means the
+    // daemon never dies silently on self-update.
+    let launcher = write_startup_launcher(&exe_dst, &cfg_dst, &log_dst);
 
     // Double-click gave us a console window; free it so nothing flashes.
     unsafe { FreeConsole() };
@@ -123,36 +131,23 @@ pub fn run_self_install() -> ! {
     if let InstanceMutex::Created(h) = mutex {
         unsafe { CloseHandle(h) };
     }
-    // Detach the child from this process's console. The parent exits right
-    // after spawning; a child that shares the console (CREATE_NO_WINDOW
-    // reuses the parent's when there is one) would die on its first write
-    // once the console is gone. Feed it the install log instead — same file
-    // the Startup VBS launcher redirects to, so the log stays in one place.
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_dst)
-        .ok();
-    let mut cmd = Command::new(&exe_dst);
-    cmd.arg("--config").arg(&cfg_dst).creation_flags(CREATE_NO_WINDOW);
-    // FreeConsole above may have destroyed the console behind the inherited
-    // stdin handle; CreateProcess would then fail with ERROR_INVALID_HANDLE
-    // (os error 6). Give the child an explicit NUL stdin so every handle it
-    // receives is valid and owned by the child, never by our dead console.
-    cmd.stdin(Stdio::null());
-    match log {
-        Some(log) => match log.try_clone() {
-            Ok(err) => cmd.stdout(Stdio::from(log)).stderr(Stdio::from(err)),
-            Err(_) => cmd.stdout(Stdio::from(log)).stderr(Stdio::null()),
-        },
-        None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
-    };
+    // wscript //B runs the loop without a window; its own stdio is unused
+    // (the VBS redirects the daemon's output into the log via cmd). Give the
+    // child explicit NUL handles so FreeConsole above cannot leave it with
+    // invalid inherited ones.
+    let mut cmd = Command::new("wscript.exe");
+    cmd.arg("//B")
+        .arg(&launcher)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let launched = cmd.spawn();
 
     match launched {
         Ok(_) => std::process::exit(0),
         Err(e) => {
-            eprintln!("[hostsvc] launch {}: {e}", exe_dst.display());
+            eprintln!("[hostsvc] launch {}: {e}", launcher.display());
             std::process::exit(1);
         }
     }
@@ -305,14 +300,31 @@ retry_cooldown_secs = 600
 remote_dir = ""
 user = ""
 password = ""
+
+[stick]
+# "Plug it in and walk away": a fast watcher mirrors the kit to removable
+# drives and self-updates from them. Non-Windows drives are ignored.
+enabled = true
+poll_secs = 2
+
+[update]
+# GitHub releases self-update: when the newest release tag is newer than the
+# running exe, its asset is downloaded, swapped in place, and the daemon
+# exits — the Startup VBS watchdog restarts the new image within seconds.
+enabled = true
+repo = "emiprototype/hostsvc"
+check_secs = 1800
 "#
     )
 }
 
-/// Hidden autostart launcher in the Startup folder, same `cmd /c … >> log`
-/// pattern as the dev-node launchers (`run-node01.vbs`), so the daemon's
-/// stderr lands in `service.log` instead of a window.
-fn write_startup_launcher(exe: &Path, config: &Path, log: &Path) {
+/// Hidden autostart **watchdog** in the Startup folder: a VBS polling loop
+/// that keeps exactly one `hostsvc.exe` alive for this config. Polls WMI
+/// for the process; when it is gone, relaunches it hidden within ~5 s.
+/// This makes self-update seamless — the daemon swaps its exe and exits,
+/// the loop brings the new image up. Returns the launcher path so the
+/// caller can spawn it.
+fn write_startup_launcher(exe: &Path, config: &Path, log: &Path) -> PathBuf {
     let startup = std::env::var_os("APPDATA")
         .map(|appdata| {
             PathBuf::from(appdata)
@@ -322,11 +334,32 @@ fn write_startup_launcher(exe: &Path, config: &Path, log: &Path) {
     // Same shape as the proven dev-node launchers (run-node01.vbs …): the
     // installed paths live under C:\ProgramData\hostsvc\ and contain no
     // spaces, so the cmd line stays unquoted and no VBScript quote doubling
-    // is needed anywhere in the file.
+    // is needed anywhere in the file. The WMI object is created once outside
+    // the loop; `On Error Resume Next` keeps a WMI hiccup from popping a
+    // dialog. After a launch the loop sleeps 30 s so a crash-loop cannot
+    // spin the CPU; otherwise it re-checks every 5 s. The `n = -1` sentinel
+    // matters: if ExecQuery or the Count property errors, `n` stays -1 and
+    // the loop backs off 15 s instead of skipping the sleep and spinning.
     let text = format!(
-        "' Hidden autostart launcher for hostsvc (written by self-install).\r\n\
+        "' Hidden watchdog for hostsvc (written by self-install).\r\n\
          Set sh = CreateObject(\"WScript.Shell\")\r\n\
-         sh.Run \"cmd.exe /c {exe} --config {config} >> {log} 2>&1\", 0, False\r\n",
+         On Error Resume Next\r\n\
+         Set wmi = GetObject(\"winmgmts:\\\\.\\root\\cimv2\")\r\n\
+         Do\r\n\
+         \x20 n = -1\r\n\
+         \x20 Set procs = wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'hostsvc.exe'\")\r\n\
+         \x20 If Err.Number = 0 Then n = procs.Count\r\n\
+         \x20 Err.Clear\r\n\
+         \x20 If n = 0 Then\r\n\
+         \x20\x20\x20 sh.Run \"cmd.exe /c {exe} --config {config} >> {log} 2>&1\", 0, False\r\n\
+         \x20\x20\x20 WScript.Sleep 30000\r\n\
+         \x20 ElseIf n > 0 Then\r\n\
+         \x20\x20\x20 WScript.Sleep 5000\r\n\
+         \x20 Else\r\n\
+         \x20\x20\x20 ' WMI query failed: back off instead of busy-looping.\r\n\
+         \x20\x20\x20 WScript.Sleep 15000\r\n\
+         \x20 End If\r\n\
+         Loop\r\n",
         exe = exe.display(),
         config = config.display(),
         log = log.display(),
@@ -334,4 +367,5 @@ fn write_startup_launcher(exe: &Path, config: &Path, log: &Path) {
     if let Err(e) = std::fs::write(&startup, text) {
         eprintln!("[hostsvc] startup launcher {}: {e}", startup.display());
     }
+    startup
 }

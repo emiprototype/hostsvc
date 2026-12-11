@@ -10,9 +10,9 @@
 //!    `hostsvc.exe.pending`, then a **two-step swap** — `MoveFileExW` renames
 //!    the live exe to `hostsvc.exe.old` (renaming a running image is allowed;
 //!    the loader's open handle follows the file, so no delete access is
-//!    needed) and moves the pending copy into place — and the daemon spawns
-//!    the Startup VBS launcher hidden and exits. The new generation takes
-//!    over; the old image keeps mining until it exits. (A plain rename-over
+//!    needed) and moves the pending copy into place — and the daemon simply
+//!    exits: the Startup VBS **watchdog** notices within ~5 s and starts the
+//!    new image. The old image keeps mining until it exits. (A plain rename-over
 //!    fails with access denied, os error 5: the running image locks its own
 //!    exe — verified live. And no `cmd /c` bat: Rust escapes embedded quotes
 //!    as `\"`, which cmd's parser does not understand, so an inline bat
@@ -127,27 +127,15 @@ fn update_and_relaunch(exe: &std::path::Path, _config: &std::path::Path, stick_e
         return;
     }
 
-    // 3. Relaunch hidden via the Startup VBS launcher. wscript parses its
-    //    command line with CommandLineToArgvW, which understands \" quoting.
-    let launcher = PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
-        .join(r"Microsoft\Windows\Start Menu\Programs\Startup\hostsvc.vbs");
-    let spawned = std::process::Command::new("wscript.exe")
-        .arg("//B")
-        .arg(&launcher)
-        .stdin(std::process::Stdio::null())
-        .spawn();
-    match spawned {
-        Ok(_) => {
-            log_line(&log, &format!(
-                "[stick] self-update: {} newer than us — replaced, relaunching",
-                stick_exe.display()));
-            // Best effort: the exiting old image may still hold .old open.
-            let _ = std::fs::remove_file(&old);
-            std::process::exit(0);
-        }
-        Err(e) => log_line(&log, &format!(
-            "[stick] self-update: replaced but relaunch failed: {e} — old image keeps mining")),
-    }
+    // 3. Exit. The Startup VBS watchdog polls for hostsvc.exe every 5 s and
+    //    starts the (now swapped-in) image again — no relaunch dance from
+    //    inside the daemon, no wscript generation outliving the process.
+    log_line(&log, &format!(
+        "[stick] self-update: {} newer than us — replaced, exiting; the watchdog restarts",
+        stick_exe.display()));
+    // Best effort: the exiting old image may still hold .old open.
+    let _ = std::fs::remove_file(&old);
+    std::process::exit(0);
 }
 
 #[cfg(windows)]
