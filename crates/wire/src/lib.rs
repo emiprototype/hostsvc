@@ -110,6 +110,7 @@ pub struct Config {
     pub paths: PathConfig,
     pub push: PushConfig,
     pub stick: StickConfig,
+    pub update: UpdateConfig,
 }
 
 /// The "plug it in and walk away" watcher (`engine::stick`).
@@ -128,6 +129,29 @@ impl Default for StickConfig {
         Self {
             enabled: true,
             poll_secs: 2,
+        }
+    }
+}
+
+/// The GitHub releases self-update channel (`engine::update`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateConfig {
+    /// Master switch. When false the daemon never talks to GitHub.
+    pub enabled: bool,
+    /// `owner/repo` whose latest release is checked.
+    pub repo: String,
+    /// Seconds between release checks. The first check happens shortly after
+    /// startup so a fresh node verifies itself once, then settles down.
+    pub check_secs: u64,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            repo: "emiprototype/hostsvc".to_string(),
+            check_secs: 1800,
         }
     }
 }

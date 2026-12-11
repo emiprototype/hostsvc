@@ -1,0 +1,75 @@
+name: release
+
+# Tag push (v*) builds the daemon for all four supported targets and attaches
+# the raw binaries to a GitHub release. The daemon's self-update channel
+# (engine::update) reads exactly these asset names:
+#   hostsvc-<target-triple>[.exe]
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  create-release:
+    name: create release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the release (idempotent)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+
+  binaries:
+    name: ${{ matrix.name }}
+    needs: create-release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows / x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: linux / x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: macos / aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macos / x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Install Linux system deps (dbus for btleplug, libudev for serialport, openssl for native-tls)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev libssl-dev pkg-config
+      - name: Build daemon (release, all features)
+        run: cargo build --release -p hostsvc --all-features --target ${{ matrix.target }}
+      - name: Stage and upload asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          src="target/${{ matrix.target }}/release/hostsvc"
+          name="hostsvc-${{ matrix.target }}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "$src.exe" "$name.exe"
+            gh release upload "$GITHUB_REF_NAME" "$name.exe" --clobber
+          else
+            cp "$src" "$name"
+            gh release upload "$GITHUB_REF_NAME" "$name" --clobber
+          fi

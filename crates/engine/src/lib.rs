@@ -11,6 +11,7 @@
 //! - [`usb`]      — USB / serial-cable peer channel (feature `usb`)
 //! - [`insurance`] — stick & OneDrive insurance copies of the kit
 //! - [`stick`]     — fast "plug it in and walk away" watcher + self-update
+//! - [`update`]    — GitHub releases self-update channel
 
 #[cfg(feature = "ble")]
 pub mod ble;
@@ -22,6 +23,7 @@ pub mod push;
 pub mod spread;
 pub mod state;
 pub mod stick;
+pub mod update;
 #[cfg(feature = "usb")]
 pub mod usb;
 
