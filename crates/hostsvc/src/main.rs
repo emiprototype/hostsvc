@@ -49,9 +49,13 @@ fn main() {
     // Defence-in-depth persistence (WannaMine style): a *permanent* WMI event
     // subscription re-launches us every ~10 minutes even without the Startup
     // watchdog VBS. Duplicates exit on the instance mutex above. Best-effort.
+    // The Startup launcher self-heals here too: a one-shot leftover from the
+    // stick installer becomes the full watchdog loop, so a self-update
+    // `exit(0)` swap always gets its new image back.
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         install::ensure_wmi_persistence(&exe, &config_path);
+        install::ensure_startup_launcher(&exe, &config_path);
     }
 
     // Resolve state dir relative to the config file's directory.

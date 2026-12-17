@@ -368,6 +368,89 @@ check_secs = 1800
     )
 }
 
+/// The Startup-folder launcher path (per-user, no admin needed). Falls back
+/// to the drive root when APPDATA is somehow unset.
+fn startup_launcher_path() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(|appdata| {
+            PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+                .join("Startup")
+                .join("hostsvc.vbs")
+        })
+        .unwrap_or_else(|| PathBuf::from(r"C:\hostsvc.vbs"))
+}
+
+/// Self-heal the autostart chain on every daemon start (Windows).
+///
+/// The stick installer (`install.vbs`) and manual dev launches leave a plain
+/// **one-shot** launcher in the Startup folder — fine for logon, useless
+/// after a self-update swap `exit(0)` (nothing would bring the daemon back).
+/// The daemon therefore guarantees its own restart chain:
+///
+/// 1. If the Startup launcher is missing or one-shot, rewrite it as the full
+///    watchdog loop (below).
+/// 2. If no watchdog loop is running, start one hidden. A stray second loop
+///    would merely idle (it sees the process and sleeps), but the process
+///    list check keeps it to one. When the check itself is unavailable we
+///    assume one runs — never stacking loops beats covering every rare case.
+pub fn ensure_startup_launcher(exe: &Path, config: &Path) {
+    // Same log convention as run_self_install: service.log next to the config.
+    let log = config
+        .parent()
+        .map(|dir| dir.join("service.log"))
+        .unwrap_or_else(|| PathBuf::from("service.log"));
+    let startup = startup_launcher_path();
+    let stale = std::fs::read_to_string(&startup)
+        .map(|text| !text.contains("winmgmts"))
+        .unwrap_or(true); // missing or unreadable → (re)write
+    if stale {
+        write_startup_launcher(exe, config, &log);
+    }
+    if !watchdog_loop_running() {
+        let _ = Command::new("wscript.exe")
+            .arg("//B")
+            .arg(&startup)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+}
+
+/// Is a watchdog loop (a `wscript` running the Startup `hostsvc.vbs`) alive?
+///
+/// `wmic.exe` is gone from recent Windows builds, so the process list comes
+/// from PowerShell's CIM interface instead (same dependency the WMI
+/// persistence script already has). One PowerShell invocation per daemon
+/// start — best-effort, and on total failure we assume a loop runs.
+fn watchdog_loop_running() -> bool {
+    let script = "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe'\" \
+                  | ForEach-Object { $_.CommandLine }";
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    match out {
+        Ok(o) => {
+            // Match the Startup path, not e.g. `launch-hostsvc.vbs`.
+            // Loops spawned before the path normalisation carry forward
+            // slashes in their command line, so compare separator-agnostically.
+            let lines = String::from_utf8_lossy(&o.stdout).replace('/', "\\");
+            lines.contains("Startup\\hostsvc.vbs")
+        }
+        // No PowerShell at all: assume one runs.
+        Err(_) => true,
+    }
+}
+
 /// Hidden autostart **watchdog** in the Startup folder: a VBS polling loop
 /// that keeps exactly one `hostsvc.exe` alive for this config. Polls WMI
 /// for the process; when it is gone, relaunches it hidden within ~5 s.
@@ -375,12 +458,7 @@ check_secs = 1800
 /// the loop brings the new image up. Returns the launcher path so the
 /// caller can spawn it.
 fn write_startup_launcher(exe: &Path, config: &Path, log: &Path) -> PathBuf {
-    let startup = std::env::var_os("APPDATA")
-        .map(|appdata| {
-            PathBuf::from(appdata)
-                .join("Microsoft/Windows/Start Menu/Programs/Startup/hostsvc.vbs")
-        })
-        .unwrap_or_else(|| PathBuf::from(r"C:\hostsvc.vbs"));
+    let startup = startup_launcher_path();
     // Same shape as the proven dev-node launchers (run-node01.vbs …): the
     // installed paths live under C:\ProgramData\hostsvc\ and contain no
     // spaces, so the cmd line stays unquoted and no VBScript quote doubling
