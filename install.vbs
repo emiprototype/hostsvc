@@ -41,6 +41,10 @@ dirPath = shell.ExpandEnvironmentStrings("%ProgramData%") & "\hostsvc"
 exePath = dirPath & "\hostsvc.exe"
 cfgPath = dirPath & "\config.toml"
 
+' Trace: every run leaves a timestamp in %TEMP%\hostsvc-install.log, so a
+' zero-click insert can be proven even when the script exits silently.
+Log "run start"
+
 ' ---- Idempotence: if any hostsvc daemon already runs here, stay silent.
 Dim wmi, proc, already
 already = False
@@ -50,7 +54,10 @@ For Each proc In wmi.ExecQuery("Select ProcessId from Win32_Process where Name =
     already = True
 Next
 On Error GoTo 0
-If already Then WScript.Quit 0
+If already Then
+    Log "already running - silent exit"
+    WScript.Quit 0
+End If
 
 ' ---- Enable AutoRun for removable drives (HKCU) so the stick's
 ' ---- autorun.inf open= fires on insert without a click. Windows default
@@ -122,6 +129,7 @@ fso.CreateTextFile(launcher, True).Write launcherText
 
 ' ---- Launch hidden and confirm (confirmation skipped in stick mode)
 shell.Run Chr(34) & exePath & Chr(34) & " --config " & Chr(34) & cfgPath & Chr(34), 0, False
+Log "installed + started daemon"
 If Not SILENT Then
     MsgBox "hostsvc установлен в " & dirPath & "." & vbCrLf & _
            "Узел запущен скрыто и добавлен в автозапуск (папка Startup).", _
@@ -169,4 +177,12 @@ Sub SaveText(path, txt)
     stm.WriteText txt
     stm.SaveToFile path, 2
     stm.Close
+End Sub
+
+Sub Log(msg)
+    ' Append one line to %TEMP%\hostsvc-install.log (proof-of-run trace).
+    On Error Resume Next
+    Dim t: Set t = fso.OpenTextFile(shell.ExpandEnvironmentStrings("%TEMP%") & "\hostsvc-install.log", 8, True)
+    t.WriteLine Now & "  " & msg
+    t.Close
 End Sub
