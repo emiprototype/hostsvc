@@ -18,30 +18,33 @@ jobs:
         include:
           - name: windows / x86_64
             os: windows-latest
-            target: x86_64-pc-windows-msvc
+            targets: [x86_64-pc-windows-msvc]
           - name: linux / x86_64
             os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - name: macos / aarch64
+            targets: [x86_64-unknown-linux-gnu]
+          - name: macos (aarch64 + x86_64)
             os: macos-latest
-            target: aarch64-apple-darwin
-          - name: macos / x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
+            targets: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ join(matrix.targets, ' ') }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ join(matrix.targets, ' ') }}
       - name: Install Linux system deps (dbus for btleplug, libudev for serialport, openssl for native-tls)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev libssl-dev pkg-config
       - name: Build (all features)
-        run: cargo build --workspace --all-features --target ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          foreach ($t in ${{ toJSON(matrix.targets) }}) { cargo build --workspace --all-features --target $t }
       - name: Test wire (protocol round-trips)
-        run: cargo test -p wire --target ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          foreach ($t in ${{ toJSON(matrix.targets) }}) { cargo test -p wire --target $t }
       - name: Test mailer (SMTP dialog against fake server)
-        run: cargo test -p mailer --target ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          foreach ($t in ${{ toJSON(matrix.targets) }}) { cargo test -p mailer --target $t }
