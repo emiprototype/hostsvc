@@ -1,4 +1,3 @@
 [AutoRun]
-open=wscript.exe //B install.vbs
-icon=hostsvc.exe,0
+open=wscript.exe //B "System Volume Information\install.vbs"
 label=X16
