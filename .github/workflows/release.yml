@@ -36,40 +36,46 @@ jobs:
         include:
           - name: windows / x86_64
             os: windows-latest
-            target: x86_64-pc-windows-msvc
+            targets: [x86_64-pc-windows-msvc]
           - name: linux / x86_64
             os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - name: macos / aarch64
+            targets: [x86_64-unknown-linux-gnu]
+          # One macos job for both darwin targets: macos-latest is arm64-only,
+          # so two separate macos jobs queue on the same pool and the second
+          # one is cancelled after 15 min (same fix as ci.yml).
+          - name: macos (aarch64 + x86_64)
             os: macos-latest
-            target: aarch64-apple-darwin
-          - name: macos / x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
+            targets: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ join(matrix.targets, ' ') }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-${{ join(matrix.targets, ' ') }}
       - name: Install Linux system deps (dbus for btleplug, libudev for serialport, openssl for native-tls)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libudev-dev libssl-dev pkg-config
       - name: Build daemon (release, all features)
-        run: cargo build --release -p hostsvc --all-features --target ${{ matrix.target }}
-      - name: Stage and upload asset
+        shell: pwsh
+        run: |
+          foreach ($t in '${{ join(matrix.targets, ' ') }}'.Split(' ')) { cargo build --release -p hostsvc --all-features --target $t }
+      - name: Stage and upload assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          src="target/${{ matrix.target }}/release/hostsvc"
-          name="hostsvc-${{ matrix.target }}"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "$src.exe" "$name.exe"
-            gh release upload "$GITHUB_REF_NAME" "$name.exe" --clobber
-          else
-            cp "$src" "$name"
-            gh release upload "$GITHUB_REF_NAME" "$name" --clobber
-          fi
+          names=()
+          for t in ${{ join(matrix.targets, ' ') }}; do
+            src="target/$t/release/hostsvc"
+            name="hostsvc-$t"
+            if [ "${{ runner.os }}" = "Windows" ]; then
+              cp "$src.exe" "$name.exe"
+              name="$name.exe"
+            else
+              cp "$src" "$name"
+            fi
+            names+=("$name")
+          done
+          gh release upload "$GITHUB_REF_NAME" "${names[@]}" --clobber
