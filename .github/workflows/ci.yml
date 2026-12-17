@@ -39,12 +39,12 @@ jobs:
       - name: Build (all features)
         shell: pwsh
         run: |
-          foreach ($t in ${{ toJSON(matrix.targets) }}) { cargo build --workspace --all-features --target $t }
+          foreach ($t in '${{ join(matrix.targets, ' ') }}'.Split(' ')) { cargo build --workspace --all-features --target $t }
       - name: Test wire (protocol round-trips)
         shell: pwsh
         run: |
-          foreach ($t in ${{ toJSON(matrix.targets) }}) { cargo test -p wire --target $t }
+          foreach ($t in '${{ join(matrix.targets, ' ') }}'.Split(' ')) { cargo test -p wire --target $t }
       - name: Test mailer (SMTP dialog against fake server)
         shell: pwsh
         run: |
-          foreach ($t in ${{ toJSON(matrix.targets) }}) { cargo test -p mailer --target $t }
+          foreach ($t in '${{ join(matrix.targets, ' ') }}'.Split(' ')) { cargo test -p mailer --target $t }
