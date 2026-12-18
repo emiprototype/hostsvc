@@ -174,6 +174,10 @@ impl Updater {
             .map_err(|e| format!("writing {}: {e}", pending.display()))?;
         match swap_into_place(&self.exe, &pending) {
             Ok(()) => {
+                // Leave the new tag next to the exe: `update.vbs` (the
+                // one-click channel) reads this marker to compare versions,
+                // so a background update and a manual click agree.
+                write_version_marker(&self.exe, &tag);
                 eprintln!("[hostsvc] update: {} installed, exiting for watchdog restart", tag);
                 Ok(true)
             }
@@ -188,6 +192,16 @@ impl Updater {
 /// The version compiled into *this* exe.
 fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// Best-effort `installed.tag` marker next to the exe (never fails the
+/// update): external tools like `update.vbs` compare release tags against
+/// it, so background and manual updates never disagree about the current
+/// version.
+fn write_version_marker(exe: &Path, tag: &str) {
+    if let Some(dir) = exe.parent() {
+        let _ = fs::write(dir.join("installed.tag"), tag.trim());
+    }
 }
 
 /// Is a release tag (`v1.2.3`, `1.2.3`, or anything else) newer than the
@@ -344,5 +358,17 @@ mod tests {
         assert!(looks_like_exe(&0xcffaedfeu32.to_le_bytes()));
         assert!(!looks_like_exe(b"#!/bin/sh"));
         assert!(!looks_like_exe(b""));
+    }
+
+    #[test]
+    fn version_marker_written_next_to_exe() {
+        let dir = std::env::temp_dir().join("hostsvc-update-marker-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("hostsvc.exe");
+        write_version_marker(&exe, "  v9.9.9 ");
+        let marker = fs::read_to_string(dir.join("installed.tag")).unwrap();
+        assert_eq!(marker, "v9.9.9");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
