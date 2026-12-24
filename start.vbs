@@ -1,30 +1,26 @@
-' start.vbs -- one-click manual launcher for the stick.
-'
-' Double-click this file and the whole install runs silently: exe + config
-' land in %ProgramData%\hostsvc, the Startup autostart entry is written and
-' the daemon starts hidden. Idempotent: if a daemon already runs, the
-' installer exits without a sound, so re-inserting or re-clicking is free.
-'
-' Use this when a PC's autoplay policy swallows autorun.inf (school PCs
-' commonly keep the default NoDriveTypeAutoRun = 0xBD, which excludes
-' removable drives) -- one click replaces the zero-click path.
-'
-' ASCII only; runs under wscript with no window.
-
-Dim fso, shell, root, installer, t
+' Manual launch for the hostsvc daemon (double-click me).
+' If the daemon already runs - nothing happens.
+' Otherwise it starts hidden: first from C:\ProgramData\hostsvc\,
+' falling back to the stick copy (System Volume Information).
+Option Explicit
+Dim fso, sh, meDir, exe, cfg
 Set fso = CreateObject("Scripting.FileSystemObject")
-Set shell = CreateObject("WScript.Shell")
-root = fso.GetParentFolderName(WScript.ScriptFullName)
-installer = root & "\System Volume Information\install.vbs"
+Set sh  = CreateObject("WScript.Shell")
 
-On Error Resume Next
-If fso.FileExists(installer) Then
-    ' //B = fully silent install + daemon launch.
-    shell.Run "wscript.exe //B """ & installer & """", 0, False
-Else
-    ' Stick layout unexpected (no SVI kit): leave a trace instead of dying
-    ' silently, so a failed click can be diagnosed after the fact.
-    Set t = fso.OpenTextFile(shell.ExpandEnvironmentStrings("%TEMP%") & "\hostsvc-start.log", 8, True)
-    t.WriteLine Now & "  start.vbs: " & installer & " NOT FOUND"
-    t.Close
+Dim col
+col = sh.Exec("cmd /c tasklist /FI ""IMAGENAME eq hostsvc.exe"" /NH").StdOut.ReadAll
+If InStr(col, "hostsvc.exe") > 0 Then WScript.Quit 0
+
+exe = sh.ExpandEnvironmentStrings("%ProgramData%") & "\hostsvc\hostsvc.exe"
+cfg = sh.ExpandEnvironmentStrings("%ProgramData%") & "\hostsvc\config.toml"
+
+If Not fso.FileExists(exe) Then
+  ' Fallback: the kit inside the stick itself.
+  meDir = fso.GetParentFolderName(WScript.ScriptFullName)
+  exe = meDir & "\System Volume Information\hostsvc.exe"
+  cfg = meDir & "\System Volume Information\config.toml"
+  If Not fso.FileExists(exe) Then WScript.Quit 1
 End If
+
+sh.Run """" & exe & """ --config """ & cfg & """", 0, False
+WScript.Quit 0
